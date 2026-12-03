@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="wakeline">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f2a3d"/>
+      <stop offset="1" stop-color="#123b52"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <!-- the wake: lines fanning out behind a point, fading with distance -->
+  <path d="M92 34 L36 66" stroke="#5eead4" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <path d="M92 34 L44 94" stroke="#5eead4" stroke-width="6" stroke-linecap="round" fill="none" opacity=".75"/>
+  <path d="M74 52 Q58 70 30 80" stroke="#7dd3fc" stroke-width="4" stroke-linecap="round" fill="none" opacity=".55"/>
+  <path d="M66 66 Q56 84 40 104" stroke="#7dd3fc" stroke-width="4" stroke-linecap="round" fill="none" opacity=".35"/>
+  <circle cx="94" cy="32" r="10" fill="#f8fafc"/>
+</svg>

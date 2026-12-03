@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -58,33 +60,73 @@ def session_start(payload: dict) -> None:
     _emit("SessionStart", context.session_brief(repo, idx, learn.load(repo)))
 
 
-def pre_edit(payload: dict) -> None:
+MAX_FILES_PER_CALL = 3
+_PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$", re.M)
+
+
+def targets(payload: dict) -> list[str]:
+    """The files a tool call is about to read or change.
+
+    Claude Code names them (Read, Edit, Write: file_path). Codex edits through apply_patch, whose
+    patch text names them, and reads through its shell, so a shell command is searched for paths.
+    """
     tool_input = payload.get("tool_input") or {}
-    target = tool_input.get("file_path") or tool_input.get("notebook_path")
-    if not target:
+    if isinstance(tool_input, str):
+        tool_input = {"command": tool_input}
+    direct = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path")
+    if direct:
+        return [direct]
+    command = tool_input.get("command") or tool_input.get("cmd") or ""
+    if isinstance(command, list):
+        command = " ".join(map(str, command))
+    if "*** Begin Patch" in command or payload.get("tool_name") == "apply_patch":
+        return [m.group(1) or m.group(2) for m in _PATCH_FILE.finditer(command)]
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = command.split()
+    return [w for w in words if "/" in w or "." in w.lstrip(".")]
+
+
+def pre_edit(payload: dict) -> None:
+    found = targets(payload)
+    if not found:
         return
     repo = _repo(payload.get("cwd"))
     if not repo:
         return
-    try:
-        rel = Path(target).resolve().relative_to(repo.resolve()).as_posix()
-    except ValueError:
+    cwd = Path(payload.get("cwd") or repo)
+    idx = context.load_index(repo)
+    book = learn.load(repo)
+    known = set((idx or {}).get("files", {}))
+    rels = []
+    for t in found:
+        p = Path(t) if Path(t).is_absolute() else cwd / t
+        try:
+            rel = p.resolve().relative_to(repo.resolve()).as_posix()
+        except (ValueError, OSError):
+            continue
+        # A shell command names many words; keep only files wakeline has something to say about.
+        if rel in known or any(not l.repo_wide and l.applies_to(rel) for l in (book.lessons if book else [])):
+            if rel not in rels:
+                rels.append(rel)
+    if not rels:
         return
 
     # Say it once per file per session; the agent keeps it in context after that.
     sid = payload.get("session_id") or "nosession"
     state = _state_dir()
     state.mkdir(parents=True, exist_ok=True)
-    state_file = state / f"{sid}.json"
+    state_file = state / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', sid)}.json"
     seen = set(json.loads(state_file.read_text())) if state_file.exists() else set()
-    if rel in seen:
+    fresh = [r for r in rels if r not in seen][:MAX_FILES_PER_CALL]
+    if not fresh:
         return
-
-    text = context.file_brief(repo, rel, context.load_index(repo), learn.load(repo))
-    seen.add(rel)
+    texts = [context.file_brief(repo, rel, idx, book) for rel in fresh]
+    seen.update(fresh)
     state_file.write_text(json.dumps(sorted(seen)))
     _prune()
-    _emit("PreToolUse", text)
+    _emit("PreToolUse", "\n\n".join(t for t in texts if t))
 
 
 def _prune(days: int = 7) -> None:

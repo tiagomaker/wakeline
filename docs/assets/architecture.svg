@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="300" viewBox="0 0 980 300" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="wakeline architecture: git history is traced into events, grouped into cases, turned into lessons by Claude or Codex, and delivered to Claude Code and Codex through hooks, AGENTS.md and an MCP server">
+  <style>
+    .box{fill:#f8fafc;stroke:#cbd5e1;stroke-width:1.5}
+    .hl{fill:#ecfeff;stroke:#14b8a6;stroke-width:1.5}
+    .t{font-size:15px;font-weight:600;fill:#0f172a}
+    .s{font-size:12px;fill:#475569}
+    .a{stroke:#64748b;stroke-width:1.6;fill:none;marker-end:url(#arrow)}
+    .tag{font-size:11px;fill:#0f766e;font-weight:600}
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect width="980" height="300" fill="#ffffff"/>
+
+  <rect class="box" x="20" y="90" width="150" height="110" rx="12"/>
+  <text class="t" x="95" y="122" text-anchor="middle">git history</text>
+  <text class="s" x="95" y="146" text-anchor="middle">commits with</text>
+  <text class="s" x="95" y="162" text-anchor="middle">Co-Authored-By</text>
+  <text class="s" x="95" y="178" text-anchor="middle">trailers</text>
+
+  <rect class="box" x="210" y="90" width="170" height="110" rx="12"/>
+  <text class="t" x="295" y="122" text-anchor="middle">trace</text>
+  <text class="s" x="295" y="146" text-anchor="middle">blame the lines later</text>
+  <text class="s" x="295" y="162" text-anchor="middle">commits removed; keep</text>
+  <text class="s" x="295" y="178" text-anchor="middle">those agents wrote</text>
+
+  <rect class="box" x="420" y="90" width="160" height="110" rx="12"/>
+  <text class="t" x="500" y="122" text-anchor="middle">cases</text>
+  <text class="s" x="500" y="146" text-anchor="middle">agent commit + its fix</text>
+  <text class="s" x="500" y="162" text-anchor="middle">or revert, with the</text>
+  <text class="s" x="500" y="178" text-anchor="middle">exact lines on each side</text>
+
+  <rect class="hl" x="620" y="90" width="150" height="110" rx="12"/>
+  <text class="t" x="695" y="122" text-anchor="middle">lessons</text>
+  <text class="s" x="695" y="146" text-anchor="middle">Claude or Codex keeps</text>
+  <text class="s" x="695" y="162" text-anchor="middle">real mistakes, drops</text>
+  <text class="s" x="695" y="178" text-anchor="middle">ordinary evolution</text>
+
+  <rect class="box" x="810" y="30" width="150" height="70" rx="12"/>
+  <text class="t" x="885" y="60" text-anchor="middle">session start</text>
+  <text class="s" x="885" y="80" text-anchor="middle">top lessons + numbers</text>
+
+  <rect class="box" x="810" y="115" width="150" height="70" rx="12"/>
+  <text class="t" x="885" y="145" text-anchor="middle">before a file</text>
+  <text class="s" x="885" y="165" text-anchor="middle">its lessons + history</text>
+
+  <rect class="box" x="810" y="200" width="150" height="70" rx="12"/>
+  <text class="t" x="885" y="230" text-anchor="middle">on request</text>
+  <text class="s" x="885" y="250" text-anchor="middle">MCP tools, AGENTS.md</text>
+
+  <path class="a" d="M170 145H206"/>
+  <path class="a" d="M380 145H416"/>
+  <path class="a" d="M580 145H616"/>
+  <path class="a" d="M770 130C790 110 790 75 806 66"/>
+  <path class="a" d="M770 150H806"/>
+  <path class="a" d="M770 170C790 190 790 225 806 234"/>
+
+  <text class="tag" x="295" y="225" text-anchor="middle">offline · stdlib only</text>
+  <text class="tag" x="500" y="225" text-anchor="middle">who fixed it, how fast</text>
+  <text class="tag" x="695" y="225" text-anchor="middle">.wakeline/LESSONS.md</text>
+</svg>

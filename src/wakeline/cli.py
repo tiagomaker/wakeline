@@ -62,7 +62,7 @@ def cmd_learn(args) -> int:
                                     dry_run=args.dry_run, engine=args.engine)
     if args.dry_run:
         print(text)
-        print(f"\n(dry run: {len(text)} characters would be sent to {args.model})", file=sys.stderr)
+        print(f"\n(dry run: {len(text)} characters would be sent)", file=sys.stderr)
         return 0
     if usage is None:
         print("No cases to learn from yet.")
@@ -105,9 +105,11 @@ def cmd_install(args) -> int:
     repo = _repo(args)
     scan = mine.scan(repo, progress=_progress)
     context.build_index(repo, scan)
-    for note in install.install(repo, shared=args.shared, mcp=args.mcp):
+    agents = None if args.agent == "auto" else (["claude", "codex"] if args.agent == "both" else [args.agent])
+    for note in install.install(repo, agents=agents, shared=args.shared, mcp=args.mcp,
+                                agents_file=not args.no_agents_md):
         print(note)
-    print("Next: `wakeline learn` writes the lessons the hooks will share with Claude Code.")
+    print("Next: `wakeline learn` writes the lessons your agents will receive.")
     return 0
 
 
@@ -164,17 +166,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, default=20)
     p = add("learn", cmd_learn, "ask Claude to turn the cases into lessons")
     p.add_argument("--max-cases", type=int, default=150)
-    p.add_argument("--model", default="claude-opus-5-5")
+    p.add_argument("--model", help="model for the engine (default: claude-opus-5-5 for Claude, Codex's own default for codex)")
     p.add_argument("--dry-run", action="store_true", help="print the prompt instead of calling Claude")
-    p.add_argument("--engine", choices=["auto", "api", "claude-code"], default="auto",
-                   help="api: Anthropic SDK (ant auth login or ANTHROPIC_API_KEY); claude-code: your local `claude -p`")
+    p.add_argument("--engine", choices=["auto", "api", "claude-code", "codex"], default="auto",
+                   help="claude-code / codex: your local CLI and its subscription; api: Anthropic SDK "
+                        "(ant auth login or ANTHROPIC_API_KEY). auto picks api, then claude-code, then codex")
     p = add("lessons", cmd_lessons, "print the lessons, or what applies to one file")
     p.add_argument("path", nargs="?")
     add("brief", cmd_brief, "print what Claude Code sees at session start")
-    p = add("install", cmd_install, "add wakeline hooks to this repo's Claude Code settings")
-    p.add_argument("--shared", action="store_true", help="write .claude/settings.json (committed) instead of settings.local.json")
-    p.add_argument("--mcp", action="store_true", help="also register the MCP server in .mcp.json")
-    add("uninstall", cmd_uninstall, "remove wakeline hooks and MCP entry")
+    p = add("install", cmd_install, "wire wakeline into Claude Code and/or Codex for this repository")
+    p.add_argument("--agent", choices=["auto", "claude", "codex", "both"], default="auto",
+                   help="which agents to set up (default: every one found on PATH)")
+    p.add_argument("--shared", action="store_true", help="Claude Code: write .claude/settings.json (committed) instead of settings.local.json")
+    p.add_argument("--mcp", action="store_true", help="also register the MCP server (.mcp.json, .codex/config.toml)")
+    p.add_argument("--no-agents-md", action="store_true", help="Codex: do not add the lessons block to AGENTS.md")
+    add("uninstall", cmd_uninstall, "remove everything install added")
     p = sub.add_parser("survey", help="survival numbers across many repositories")
     p.add_argument("dirs", nargs="+")
     p.set_defaults(fn=cmd_survey)

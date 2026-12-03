@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="684" height="268" viewBox="0 0 684 268" role="img" aria-label="context given to the agent (made-up data)">
+  <rect width="684" height="268" rx="12" fill="#0b1220"/>
+  <circle cx="22" cy="20" r="6" fill="#f87171"/><circle cx="42" cy="20" r="6" fill="#fbbf24"/><circle cx="62" cy="20" r="6" fill="#34d399"/>
+  <text x="342.0" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="12" fill="#64748b">context given to the agent (made-up data)</text>
+  <g font-family="JetBrains Mono, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" fill="#e2e8f0">
+    <text x="22" y="60" xml:space="preserve"><tspan fill="#94a3b8"># what the agent sees the first time it opens the file</tspan></text>
+<text x="22" y="80" xml:space="preserve"><tspan fill="#5eead4">wakeline:</tspan><tspan fill="#e2e8f0"> app/Jobs/CloseExpiredTickets.php has a history. Before you change it,</tspan></text>
+<text x="22" y="100" xml:space="preserve"><tspan fill="#e2e8f0">see what happened to earlier agent changes to it:</tspan></text>
+<text x="22" y="120" xml:space="preserve"><tspan fill="#e2e8f0">- lesson (high): Re-read the ticket inside the job and skip it when</tspan></text>
+<text x="22" y="140" xml:space="preserve"><tspan fill="#e2e8f0">  reopened_at is newer than the last reply; never close from a cached list.</tspan></text>
+<text x="22" y="160" xml:space="preserve"><tspan fill="#e2e8f0">  Why: the agent&#x27;s job closed tickets customers had reopened; a human</tspan></text>
+<text x="22" y="180" xml:space="preserve"><tspan fill="#e2e8f0">  added the check 2 h later.</tspan></text>
+<text x="22" y="200" xml:space="preserve"><tspan fill="#e2e8f0">- agent code in this file was corrected 8 times (97 lines). Recent:</tspan></text>
+<text x="22" y="220" xml:space="preserve"><tspan fill="#e2e8f0">  - &quot;feat: auto-close tickets after 48h without reply&quot; was fixed</tspan></text>
+<text x="22" y="240" xml:space="preserve"><tspan fill="#e2e8f0">    2 h later by a human: &quot;fix: skip tickets a customer reopened&quot;</tspan></text>
+  </g>
+</svg>

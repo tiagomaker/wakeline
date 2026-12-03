@@ -173,8 +173,12 @@ def prompt(scan: Scan, picked: list[cases_mod.Case], previous: LessonBook | None
     return "\n".join(parts)
 
 
+ENGINES = ("api", "claude-code", "codex")
+
+
 def engine_for(engine: str) -> str:
-    """auto: the API when credentials are configured, else the local Claude Code CLI."""
+    """auto: the Anthropic API when credentials are configured, else the local Claude Code CLI,
+    else the local Codex CLI. The two CLIs run on the subscription they are signed in with."""
     if engine != "auto":
         return engine
     import os
@@ -183,8 +187,10 @@ def engine_for(engine: str) -> str:
         return "api"
     if shutil.which("claude"):
         return "claude-code"
-    raise RuntimeError("No way to reach Claude: run `ant auth login` (or set ANTHROPIC_API_KEY), "
-                       "or install Claude Code.")
+    if shutil.which("codex"):
+        return "codex"
+    raise RuntimeError("No model to write lessons with: install Claude Code or Codex and sign in, "
+                       "or run `ant auth login` (or set ANTHROPIC_API_KEY).")
 
 
 def _ask_api(text: str, model: str) -> tuple[dict, str]:
@@ -230,7 +236,32 @@ def _ask_claude_code(text: str, model: str) -> tuple[dict, str]:
     return out["structured_output"], f"via Claude Code{f', ${cost:.2f} at API list prices' if cost else ''}"
 
 
-def learn(repo: Path, scan: Scan, max_cases: int = MAX_CASES, model: str = MODEL,
+def _ask_codex(text: str, model: str | None) -> tuple[dict, str]:
+    """Use the local Codex CLI (and its sign-in) non-interactively, read-only, outside the repo."""
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        schema = Path(tmp) / "schema.json"
+        answer = Path(tmp) / "answer.json"
+        schema.write_text(json.dumps(SCHEMA))
+        cmd = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+               "--cd", tmp, "--output-schema", str(schema), "--output-last-message", str(answer)]
+        if model:
+            cmd += ["--model", model]
+        cmd.append("-")  # read the prompt from stdin
+        proc = subprocess.run(cmd, input=SYSTEM + "\n\n" + text, capture_output=True, text=True,
+                              cwd=tmp, timeout=1800)
+        raw = answer.read_text(encoding="utf-8") if answer.exists() else ""
+    if proc.returncode != 0 or not raw.strip():
+        raise RuntimeError(f"codex exec failed: {(proc.stderr or proc.stdout).strip()[-500:]}")
+    try:
+        return json.loads(raw), "via Codex"
+    except json.JSONDecodeError:
+        raise RuntimeError(f"codex exec did not return JSON: {raw[:300]}")
+
+
+def learn(repo: Path, scan: Scan, max_cases: int = MAX_CASES, model: str | None = None,
           dry_run: bool = False, engine: str = "auto"):
     """Ask Claude for lessons. Returns (book, prompt_text, usage summary or None)."""
     all_cases = cases_mod.build(scan)
@@ -240,8 +271,13 @@ def learn(repo: Path, scan: Scan, max_cases: int = MAX_CASES, model: str = MODEL
     if dry_run or not picked:
         return previous or LessonBook(), text, None
 
-    ask = {"api": _ask_api, "claude-code": _ask_claude_code}[engine_for(engine)]
-    data, usage = ask(text, model)
+    chosen = engine_for(engine)
+    if chosen == "codex":
+        data, usage = _ask_codex(text, model)
+        model = model or "codex default model"
+    else:
+        model = model or MODEL
+        data, usage = {"api": _ask_api, "claude-code": _ask_claude_code}[chosen](text, model)
 
     known = {c.id for c in picked}
     lessons = []
@@ -250,4 +286,7 @@ def learn(repo: Path, scan: Scan, max_cases: int = MAX_CASES, model: str = MODEL
         lessons.append(Lesson(**l))
     book = LessonBook(scan.head, model, len(picked), lessons, data["noise_cases"])
     save(repo, book, scan)
+    from . import agents_md
+    if agents_md.has_block(repo):
+        agents_md.write(repo, book)
     return book, text, usage

@@ -198,8 +198,8 @@ def test_install_keeps_other_hooks(tmp_path):
     settings.parent.mkdir()
     other = {"type": "command", "command": "echo hi"}
     settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [other]}]}, "model": "x"}))
-    install.install(tmp_path)
-    install.install(tmp_path)  # idempotent
+    install.install(tmp_path, agents=["claude"])
+    install.install(tmp_path, agents=["claude"])  # idempotent
     d = json.loads(settings.read_text())
     cmds = [h["command"] for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
     assert cmds.count("wakeline hook pre-edit") == 1 and "echo hi" in cmds
@@ -216,3 +216,37 @@ def test_automation_bots_are_not_agents():
     assert authorship(commit("fix: x", assist)).agent == "gemini"
     assert authorship(commit("fix: x", assist)).model is None
     assert authorship(commit("x", "\n\nCo-authored-by: Codex GPT-6 <codex@openai.com>")).model == "GPT-6"
+
+
+def test_targets_for_codex_tools():
+    patch = "*** Begin Patch\n*** Update File: app/jobs.py\n@@\n-x\n+y\n*** Add File: app/new.py\n+z\n*** End Patch"
+    assert hooks.targets({"tool_name": "apply_patch", "tool_input": {"command": patch}}) == ["app/jobs.py", "app/new.py"]
+    assert hooks.targets({"tool_name": "Bash", "tool_input": {"command": "sed -n '1,80p' app/jobs.py"}}) == ["app/jobs.py"]
+    assert hooks.targets({"tool_name": "Read", "tool_input": {"file_path": "/r/a.py"}}) == ["/r/a.py"]
+
+
+def test_codex_hooks_and_agents_md(story, monkeypatch):
+    repo, *_ = story
+    scan = mine.scan(repo)
+    context.build_index(repo, scan)
+    fake_lessons(repo, scan)
+    (repo / "AGENTS.md").write_text("# Project rules\n\nUse tabs.\n")
+    install.install(repo, agents=["codex"], mcp=True)
+    hooks_json = json.loads((repo / ".codex" / "hooks.json").read_text())
+    assert hooks_json["hooks"]["PreToolUse"][0]["matcher"] == "apply_patch|Bash|Edit|Write"
+    agents = (repo / "AGENTS.md").read_text()
+    assert agents.startswith("# Project rules") and "Check chat.reopened" in agents
+    assert "[mcp_servers.wakeline]" in (repo / ".codex" / "config.toml").read_text()
+
+    # Codex reads with its shell, then patches.
+    read = {"cwd": str(repo), "session_id": "c1", "tool_name": "Bash",
+            "tool_input": {"command": "cat app/jobs.py README.md"}}
+    out = run_hook("pre-edit", read, monkeypatch)
+    assert "do not close reopened chats" in out["hookSpecificOutput"]["additionalContext"]
+    patch = {"cwd": str(repo), "session_id": "c1", "tool_name": "apply_patch",
+             "tool_input": {"command": "*** Begin Patch\n*** Update File: app/jobs.py\n*** End Patch"}}
+    assert run_hook("pre-edit", patch, monkeypatch) is None  # already told in this session
+
+    install.uninstall(repo)
+    assert (repo / "AGENTS.md").read_text() == "# Project rules\n\nUse tabs.\n"
+    assert not (repo / ".codex" / "hooks.json").exists() and not (repo / ".codex" / "config.toml").exists()
