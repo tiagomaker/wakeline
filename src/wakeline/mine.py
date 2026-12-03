@@ -12,6 +12,7 @@ import json
 import os
 import time as _time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -120,7 +121,7 @@ def _clip(lines: list[str]) -> list[str]:
     return out
 
 
-def scan(repo: Path, full: bool = False, progress=None) -> Scan:
+def scan(repo: Path, full: bool = False, progress=None, workers: int | None = None) -> Scan:
     """Scan the repository, reusing the previous scan when history only grew."""
     repo = gitio.repo_root(repo)
     head = gitio.head(repo)
@@ -135,47 +136,87 @@ def scan(repo: Path, full: bool = False, progress=None) -> Scan:
 
     s = prev or Scan()
     done = set(s.processed)
-    ai_paths = set(s.ai_paths)
     todo = [c for c in history if c.sha not in done]
+    if not todo:
+        s.head = head
+        return s
+    touched = gitio.touched_files(repo, [head] + ([f"^{prev.head}"] if prev and prev.head else []))
 
-    for i, c in enumerate(todo):
-        if progress:
-            progress(i + 1, len(todo))
+    # 1. A cheap chronological pass over file names: which commits are agents', which paths
+    #    hold agent lines (following renames), and which later commits touch those paths.
+    ai_paths = set(s.ai_paths)
+    authors = {}
+    candidates = []  # later commits that may rewrite agent lines
+    seen_ai = bool(s.ai_commits)
+    for c in todo:
+        if len(c.parents) > 1:
+            continue
         a = authorship(c)
-        parent = c.parents[0] if c.parents else None
-        is_merge = len(c.parents) > 1
-        diff = None
+        files = touched.get(c.sha, [])
+        written = sum(1 for _, new in files if new and not is_noise(new))
+        if a.agent:
+            if written >= BULK_FILES:
+                s.skipped[c.sha] = f"bulk commit: {written} files"
+            else:
+                authors[c.sha] = a
+        if c.parents and (seen_ai or a.agent) and any(old in ai_paths for old, _ in files):
+            candidates.append(c)
+        if a.agent:
+            seen_ai = True
+            if written < BULK_FILES:
+                ai_paths.update(new for _, new in files if new and not is_noise(new))
+        for old, new in files:
+            if old in ai_paths and new:
+                ai_paths.add(new)
 
-        if a.agent and not is_merge:
-            diff = gitio.commit_diff(repo, c.sha, parent)
-            files, added = [], 0
-            for fd in diff:
-                if fd.binary or is_noise(fd.new_path):
-                    continue
-                n = sum(len(h.added) for h in fd.hunks)
-                if fd.old_path is None and n >= BIG_NEW_FILE:
-                    continue
-                if n:
-                    files.append(fd.new_path)
-                    added += n
-            if len(files) >= BULK_FILES or added >= BULK_LINES:
-                s.skipped[c.sha] = f"bulk commit: {added} lines in {len(files)} files"
-            elif added:
-                s.ai_commits[c.sha] = AICommit(c.sha, a.agent, a.model, c.time, c.subject, added, files)
+    pool = ThreadPoolExecutor(max_workers=workers or min(8, (os.cpu_count() or 2)))
+    total = len(authors) + len(candidates)  # bulk commits are not in authors
+    count = 0
 
-        # A later change can only touch AI lines once some AI commit exists.
-        if parent and not is_merge and s.ai_commits:
-            if diff is None:
-                diff = gitio.commit_diff(repo, c.sha, parent)
-            s.events.extend(_trace(repo, c, parent, diff, s, ai_paths, a.agent))
+    def tick():
+        nonlocal count
+        count += 1
+        if progress:
+            progress(count, total)
 
-        if diff is not None:
-            for fd in diff:
-                if fd.new_path and fd.new_path in (s.ai_commits[c.sha].files if c.sha in s.ai_commits else ()) \
-                        or fd.old_path in ai_paths and fd.new_path:
-                    ai_paths.add(fd.new_path)
-        s.processed.append(c.sha)
+    # 2. Measure each agent commit (in parallel).
+    def measure(sha: str):
+        c = by_sha[sha]
+        diff = gitio.commit_diff(repo, sha, c.parents[0] if c.parents else None)
+        files, added = [], 0
+        for fd in diff:
+            if fd.binary or is_noise(fd.new_path):
+                continue
+            n = sum(len(h.added) for h in fd.hunks)
+            if fd.old_path is None and n >= BIG_NEW_FILE:
+                continue
+            if n:
+                files.append(fd.new_path)
+                added += n
+        return sha, files, added
 
+    measured = [sha for sha in authors if sha not in s.skipped]
+    for sha, files, added in pool.map(measure, measured):
+        tick()
+        c, a = by_sha[sha], authors[sha]
+        if len(files) >= BULK_FILES or added >= BULK_LINES:
+            s.skipped[sha] = f"bulk commit: {added} lines in {len(files)} files"
+        elif added:
+            s.ai_commits[sha] = AICommit(sha, a.agent, a.model, c.time, c.subject, added, files)
+
+    # 3. Blame what each candidate commit removed (in parallel).
+    def trace(c: gitio.Commit):
+        parent = c.parents[0]
+        diff = gitio.commit_diff(repo, c.sha, parent)
+        agent = authors[c.sha].agent if c.sha in authors else None
+        return _trace(repo, c, parent, diff, s, ai_paths, agent)
+
+    for evs in pool.map(trace, candidates):
+        tick()
+        s.events.extend(evs)
+    pool.shutdown()
+
+    s.processed.extend(c.sha for c in todo)
     s.ai_paths = sorted(ai_paths)
     s.head = head
     s.total_commits = len(history)

@@ -137,6 +137,28 @@ def commit_diff(repo: Path, sha: str, parent: str | None = None) -> list[FileDif
     return files
 
 
+def touched_files(repo: Path, rev_args: list[str]) -> dict[str, list[tuple[str | None, str | None]]]:
+    """For each non-merge commit in range: the (old path, new path) pairs it touched. One cheap git call."""
+    out = git(repo, "log", "--no-merges", "-M", "--name-status", "--format=@%H", *rev_args)
+    result: dict[str, list[tuple[str | None, str | None]]] = {}
+    cur: list | None = None
+    for line in out.split("\n"):
+        if line.startswith("@"):
+            cur = result.setdefault(line[1:].strip(), [])
+        elif line and cur is not None:
+            parts = line.split("\t")
+            st = parts[0]
+            if st.startswith(("R", "C")) and len(parts) >= 3:
+                cur.append((parts[1] if st[0] == "R" else None, parts[2]))
+            elif st == "A" and len(parts) >= 2:
+                cur.append((None, parts[1]))
+            elif st == "D" and len(parts) >= 2:
+                cur.append((parts[1], None))
+            elif len(parts) >= 2:
+                cur.append((parts[1], parts[1]))
+    return result
+
+
 _BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) (\d+) (\d+)(?: (\d+))?$")
 
 

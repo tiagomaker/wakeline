@@ -19,10 +19,25 @@ _AGENT_NAMES = [
     ("devin", re.compile(r"\bdevin\b", re.I)),
 ]
 _GENERATED = re.compile(r"generated with \[?(claude code|codex|cursor|aider|gemini)", re.I)
-_MODEL = re.compile(
-    r"(claude\s+(?:opus|sonnet|haiku|fable|mythos)\s*[\d.]+|gpt-[\w.\-]+|codex[\w.\-]*|gemini[\w.\- ]*?\d[\w.]*)",
-    re.I,
-)
+# Most specific first: "Codex GPT-6" names the model GPT-6, not "Codex".
+_MODELS = [
+    re.compile(r"claude\s+(?:opus|sonnet|haiku|fable|mythos)\s*[\d.]+", re.I),
+    re.compile(r"gpt-\d[\w.\-]*", re.I),
+    re.compile(r"gemini[ -]\d[\d.]*(?:[ -](?:pro|flash|ultra))?", re.I),
+    re.compile(r"codex[\w.\-]*(?=\s|$)", re.I),
+]
+
+
+def _model(text: str) -> str | None:
+    for pat in _MODELS:
+        m = pat.search(text)
+        if m:
+            return m.group(0).strip()
+    return None
+
+
+# Release and dependency automation: bots, but not coding agents.
+_AUTOMATION = re.compile(r"robot|dependabot|renovate|github-actions|release|mergify|changeset|semantic|snyk", re.I)
 
 
 @dataclass(frozen=True)
@@ -44,17 +59,19 @@ def authorship(c: Commit) -> Authorship:
     if "noreply@anthropic.com" in c.email:
         candidates.append("claude")
     for text in candidates:
+        if _AUTOMATION.search(text):
+            continue
         for agent, pat in _AGENT_NAMES:
             if pat.search(text):
-                m = _MODEL.search(text)
-                model = m.group(1).strip() if m else None
+                model = _model(text)
                 return Authorship(agent, _title(model) if model else None)
     return Authorship(None, None)
 
 
 def _title(model: str) -> str:
-    parts = model.split()
-    return " ".join(p if any(ch.isdigit() for ch in p) else p.capitalize() for p in parts)
+    if model.lower().startswith("gpt-"):
+        return "GPT-" + model[4:]
+    return " ".join(p if any(ch.isdigit() for ch in p) else p.capitalize() for p in model.split())
 
 
 # Kinds of later change, strongest signal first.

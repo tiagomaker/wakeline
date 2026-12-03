@@ -206,3 +206,13 @@ def test_install_keeps_other_hooks(tmp_path):
     install.uninstall(tmp_path)
     d = json.loads(settings.read_text())
     assert d == {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [other]}]}, "model": "x"}
+
+
+def test_automation_bots_are_not_agents():
+    robot = "\n\nCo-authored-by: gemini-cli-robot <224641728+gemini-cli-robot@users.noreply.github.com>"
+    assert authorship(commit("chore(release): bump version", robot)).agent is None
+    assist = "\n\nCo-authored-by: gemini-code-assist[bot] <176961590+gemini-code-assist[bot]@users.noreply.github.com>"
+    assert authorship(commit("fix: x", assist)) == authorship(commit("fix: x", assist))
+    assert authorship(commit("fix: x", assist)).agent == "gemini"
+    assert authorship(commit("fix: x", assist)).model is None
+    assert authorship(commit("x", "\n\nCo-authored-by: Codex GPT-6 <codex@openai.com>")).model == "GPT-6"
