@@ -1,0 +1,27 @@
+[project]
+name = "wakeline"
+version = "0.1.0"
+description = "Learn from what happened to the code your AI agents committed: trace fixes and reverts of agent-written lines and feed the lessons back to Claude Code."
+authors = [{ name = "tiagomaker" }]
+readme = "README.md"
+license = "MIT"
+keywords = ["ai", "agents", "claude-code", "git", "mcp", "code-review"]
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic>=2.17.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
+
+[project.scripts]
+wakeline = "wakeline.cli:main"
+
+[project.urls]
+Repository = "https://github.com/tiagomaker/wakeline"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]

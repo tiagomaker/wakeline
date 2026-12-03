@@ -1,0 +1,166 @@
+"""Thin wrappers around the git CLI. Everything wakeline knows comes from here."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+FIELD = "\x1f"
+RECORD = "\x1e"
+
+
+class GitError(RuntimeError):
+    pass
+
+
+def git(repo: Path, *args: str, check: bool = True) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "-c", "core.quotepath=off", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if check and proc.returncode != 0:
+        raise GitError(f"git {' '.join(args[:3])}: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def repo_root(path: Path) -> Path:
+    return Path(git(path, "rev-parse", "--show-toplevel").strip())
+
+
+def head(repo: Path) -> str | None:
+    out = git(repo, "rev-parse", "--verify", "-q", "HEAD", check=False).strip()
+    return out or None
+
+
+@dataclass
+class Commit:
+    sha: str
+    parents: list[str]
+    author: str
+    email: str
+    time: int
+    message: str
+
+    @property
+    def subject(self) -> str:
+        return self.message.split("\n", 1)[0].strip()
+
+
+def commits(repo: Path, rev: str = "HEAD") -> list[Commit]:
+    """All commits reachable from rev, oldest first."""
+    fmt = FIELD.join(["%H", "%P", "%an", "%ae", "%at", "%B"]) + RECORD
+    out = git(repo, "log", "--reverse", f"--format={fmt}", rev)
+    result = []
+    for rec in out.split(RECORD):
+        rec = rec.strip("\n")
+        if not rec:
+            continue
+        sha, parents, an, ae, at, body = rec.split(FIELD, 5)
+        result.append(Commit(sha, parents.split(), an, ae, int(at), body.strip()))
+    return result
+
+
+@dataclass
+class Hunk:
+    old_start: int
+    old_count: int
+    new_start: int
+    new_count: int
+    removed: list[str] = field(default_factory=list)
+    added: list[str] = field(default_factory=list)
+
+
+@dataclass
+class FileDiff:
+    old_path: str | None
+    new_path: str | None
+    hunks: list[Hunk] = field(default_factory=list)
+    binary: bool = False
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _diff_path(raw: str, prefix: str) -> str | None:
+    raw = raw.rstrip("\t")
+    if raw == "/dev/null":
+        return None
+    if raw.startswith('"') and raw.endswith('"'):
+        # core.quotepath=off leaves UTF-8 alone; only control characters stay escaped.
+        raw = raw[1:-1].encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8", "replace")
+    return raw[len(prefix):] if raw.startswith(prefix) else raw
+
+
+def commit_diff(repo: Path, sha: str, parent: str | None = None) -> list[FileDiff]:
+    """Zero-context diff of a commit against its first parent, ignoring whitespace."""
+    opts = ["--no-color", "--no-ext-diff", "-U0", "-w", "-M"]
+    if parent:
+        out = git(repo, "diff", *opts, parent, sha)
+    else:
+        out = git(repo, "show", *opts, "--format=", sha)
+    files: list[FileDiff] = []
+    cur: FileDiff | None = None
+    hunk: Hunk | None = None
+    for line in out.split("\n"):
+        if line.startswith("diff --git "):
+            cur = FileDiff(None, None)
+            files.append(cur)
+            hunk = None
+        elif cur is None:
+            continue
+        elif hunk is None and line.startswith("--- "):
+            cur.old_path = _diff_path(line[4:], "a/")
+        elif hunk is None and line.startswith("+++ "):
+            cur.new_path = _diff_path(line[4:], "b/")
+        elif line.startswith("Binary files"):
+            cur.binary = True
+        elif line.startswith("@@"):
+            m = _HUNK.match(line)
+            if not m:
+                continue
+            hunk = Hunk(
+                int(m.group(1)),
+                int(m.group(2)) if m.group(2) is not None else 1,
+                int(m.group(3)),
+                int(m.group(4)) if m.group(4) is not None else 1,
+            )
+            cur.hunks.append(hunk)
+        elif hunk is not None and line.startswith("-"):
+            hunk.removed.append(line[1:])
+        elif hunk is not None and line.startswith("+"):
+            hunk.added.append(line[1:])
+    return files
+
+
+_BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) (\d+) (\d+)(?: (\d+))?$")
+
+
+def blame_lines(repo: Path, rev: str, path: str, ranges: list[tuple[int, int]]) -> dict[int, str]:
+    """Map each line number (in `rev`) of the given inclusive ranges to the commit that last wrote it."""
+    if not ranges:
+        return {}
+    args = ["blame", "--porcelain", "-w", "-M"]
+    for start, end in ranges:
+        args += ["-L", f"{start},{end}"]
+    args += [rev, "--", path]
+    out = git(repo, *args, check=False)
+    result: dict[int, str] = {}
+    for line in out.split("\n"):
+        m = _BLAME_HEADER.match(line)
+        if m:
+            result[int(m.group(3))] = m.group(1)
+    return result
+
+
+def file_count_lines(repo: Path, rev: str, path: str) -> int:
+    out = git(repo, "cat-file", "-p", f"{rev}:{path}", check=False)
+    return out.count("\n")
+
+
+def reverted_shas(message: str) -> list[str]:
+    return re.findall(r"This reverts commit ([0-9a-f]{7,40})", message)

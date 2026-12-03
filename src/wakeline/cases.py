@@ -1,0 +1,99 @@
+"""Group raw events into *cases*: one agent commit, one later commit that corrected it."""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from .detect import CHANGE, FIX, REVERT, TWEAK
+from .mine import Event, Scan
+
+DAY = 86400
+_TRIVIAL = re.compile(r"^\s*([{}()\[\];,]|\)\s*;|<\?php|\?>|//|#|\*|/\*|\*/)?\s*$")
+
+
+@dataclass
+class Case:
+    id: str  # <origin7>-<later7>
+    origin: str
+    later: str
+    agent: str
+    model: str | None
+    origin_subject: str
+    later_subject: str
+    kind: str
+    by_human: bool
+    delay_days: float
+    lines: int
+    paths: list[str]
+    hunks: list[tuple[str, list[str], list[str]]] = field(default_factory=list)  # path, removed, added
+
+    @property
+    def weight(self) -> float:
+        """How strongly this case says the agent got something wrong."""
+        w = {REVERT: 3.0, FIX: 2.0, TWEAK: 1.0, CHANGE: 0.6}[self.kind]
+        if self.by_human:
+            w *= 1.5
+        if self.delay_days <= 2:
+            w *= 1.5
+        elif self.delay_days > 30:
+            w *= 0.4
+        return w * min(1.0 + self.lines / 40, 2.0)
+
+
+def _substantive(lines: list[str]) -> bool:
+    return any(not _TRIVIAL.match(ln) for ln in lines)
+
+
+def build(scan: Scan, max_change_days: float = 3, max_tweak_days: float = 30) -> list[Case]:
+    """Cases worth learning from: every fix and revert, plus quick rework of other kinds."""
+    groups: dict[tuple[str, str], list[Event]] = defaultdict(list)
+    for e in scan.events:
+        groups[(e.origin, e.later)].append(e)
+
+    cases = []
+    for (origin, later), evs in groups.items():
+        o = scan.ai_commits.get(origin)
+        if not o:
+            continue
+        first = evs[0]
+        kind = first.kind
+        days = first.delay / DAY
+        if kind == CHANGE and days > max_change_days:
+            continue
+        if kind == TWEAK and days > max_tweak_days:
+            continue
+        hunks = [(e.path, e.removed, e.added) for e in evs if e.path != "*" and _substantive(e.removed)]
+        if not hunks and not any(e.explicit_revert for e in evs):
+            continue
+        cases.append(Case(
+            id=f"{origin[:7]}-{later[:7]}",
+            origin=origin, later=later, agent=o.agent, model=o.model,
+            origin_subject=o.subject, later_subject=first.later_subject,
+            kind=kind, by_human=first.later_agent is None,
+            delay_days=round(days, 2),
+            lines=sum(e.lines for e in evs if not e.explicit_revert) or max(e.lines for e in evs),
+            paths=sorted({e.path for e in evs if e.path != "*"}) or o.files,
+            hunks=hunks,
+        ))
+    cases.sort(key=lambda c: -c.weight)
+    return cases
+
+
+def render(c: Case, max_hunks: int = 6) -> str:
+    who = "a human" if c.by_human else "an agent"
+    head = (
+        f"### case {c.id}\n"
+        f"agent commit ({c.agent}{', ' + c.model if c.model else ''}): {c.origin_subject}\n"
+        f"changed {c.delay_days:g} days later by {who} in a {c.kind} commit: {c.later_subject}\n"
+        f"files: {', '.join(c.paths[:8])}{' ...' if len(c.paths) > 8 else ''}\n"
+    )
+    body = []
+    for path, removed, added in c.hunks[:max_hunks]:
+        body.append(f"--- {path}")
+        body.extend("- " + ln for ln in removed)
+        body.extend("+ " + ln for ln in added)
+    if len(c.hunks) > max_hunks:
+        body.append(f"... {len(c.hunks) - max_hunks} more hunks")
+    return head + ("```diff\n" + "\n".join(body) + "\n```\n" if body else "(whole commit reverted)\n")
