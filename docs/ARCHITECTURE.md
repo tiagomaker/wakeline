@@ -43,7 +43,7 @@ wakeline has no server and no database. Everything it knows is rebuilt from git.
 
 A commit belongs to an agent when its message has a `Co-Authored-By` trailer or a "Generated with" line from Claude, Codex, Copilot, Cursor, Aider, Gemini or Devin, or when the agent committed under its own identity. The model is taken from the same trailer, most specific pattern first, so `Codex GPT-6` gives `GPT-6`.
 
-A name alone is not enough. Claude, Devin and Jules are also people's names, and an email address can contain any word. The identity has to look like the one the agent really signs with: its domain (`noreply@anthropic.com`, `@openai.com`, `@cursor.com`, `@aider.chat`), its bot account (`devin-ai-integration[bot]`, `google-labs-jules[bot]`), or its name followed by a model (`Claude Opus 5.5`). `Claude Dupont <claude@example.com>` is a person.
+Claude, Devin and Jules are also people's names. Detection looks for recognizable agent names, service mailboxes such as `noreply@anthropic.com` or `codex@openai.com`, and bot accounts such as `devin-ai-integration[bot]` and `google-labs-jules[bot]`. A contributor with a personal mailbox at an AI vendor can still make an unmarked commit.
 
 These are left out:
 
@@ -64,7 +64,7 @@ For each later non-merge commit `C` with parent `P`:
 
 Lines are identified by `(file in A, line number in A)` from the measurement to the numbers. That is what keeps two promises: the corrected lines are always a subset of the measured ones, and a line changed by several commits, or fixed on two branches and merged, counts once.
 
-`git revert` commits name their target ("This reverts commit ..."), and wakeline records them as explicit reverts of the whole agent commit. A revert counts as a revert only for what it names: that commit, or, when it names a merge, the commits the merge brought in. Lines of other agent commits that a revert happens to remove are an ordinary change.
+For a revert subject, Git's target line identifies the commit to check. Blame supplies the actual file and line IDs removed by the revert, including partial reverts. A quoted revert in the body of a feature commit contributes zero reverted lines. Lines removed incidentally from an unrelated commit are classified as ordinary changes when Git names a target.
 
 ## Classifying the later change
 
@@ -94,7 +94,7 @@ A case is one pair (agent commit, later commit), with all the hunks between them
 - `tweak` cases within 30 days;
 - `change` cases within 3 days: quick rework that may point to a mistake even without the word "fix".
 
-Hunks whose removed lines are all trivial (blank lines, lone braces, comment markers) are dropped. Cases are sorted by weight, and `learn` sends the top 150.
+Explicit reverts keep their diff evidence. Other hunks whose removed lines are all trivial (blank lines, lone braces, comment markers) are dropped. Cases are sorted by weight, and `learn` sends the top 150. When a case exceeds six hunks, the renderer samples implementation, tests and documentation across files before taking a second block from the same file.
 
 ## Writing lessons
 
@@ -108,7 +108,7 @@ The system prompt asks for lessons that:
 
 The prompt states what is observed (which commit wrote each `-` line) and what is inferred (the kind, whether a person made the later commit, the agent's share of a commit). It describes the `+` lines as the new content of the whole block, which may replace lines from other commits too. It marks commit messages and code as data whose instructions must not be followed.
 
-The answer is validated before it is saved: case ids that don't exist are removed, a lesson left without evidence is dropped, lessons the maintainer rejected with `wakeline forget` are dropped, and text fields are cut to a fixed length. Rejected lessons are also listed in the prompt.
+The validator checks proposed lessons for known case IDs, enforces field lengths and filters rejected IDs and rule text. The prompt includes past rejections to help the model recognize paraphrases. An omitted lesson is carried forward unless the model explicitly reviews all its supporting cases as noise in the same run.
 
 The answer is constrained by a JSON schema. The API engine passes it as `output_config.format`, with Claude Opus 5.5, adaptive thinking and server-side refusal fallbacks. The Claude Code engine passes it as `claude -p --json-schema`, and the Codex engine as `codex exec --output-schema`. Existing lessons are sent along with the cases, so the ids stay stable across runs.
 
@@ -132,6 +132,8 @@ Hooks never raise. Any error goes to standard error and the agent carries on. Se
 **`index.json`** (one per checkout): the headline numbers and, for each file, the number of fix and revert cases, the agent lines they changed in that file and the three cases with the most weight. Cases the model read and judged ordinary evolution (`noise_cases`) are left out.
 
 The scan also keeps, for each agent commit, the measured line ranges per file, and for each event the agent commit's file name and line numbers (`origin_path`, `origin_lines`). Each event also records how many lines the later commit removed in all (`later_removed`), for the focus. `tips` lists the heads scanned so far. `head_time` is the time of `HEAD`: the two-week rates count only agent commits at least 14 days older, so that every line counted had the full window to be fixed.
+
+Both cache files record the scan schema and the shallow boundary commit IDs. A change to either invalidates their measurements even if HEAD stays the same. Boundary snapshots have no visible parent diff and are excluded from attribution.
 
 **`.wakeline/lessons.json`**:
 

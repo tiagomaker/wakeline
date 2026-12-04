@@ -32,6 +32,25 @@ def repo_root(path: Path) -> Path:
     return Path(git(path, "rev-parse", "--show-toplevel").strip())
 
 
+def repo_path(repo: Path, path: str) -> str:
+    """Use Git's spelling of a path, including the leading dot in hidden names."""
+    p = Path(path)
+    if p.is_absolute():
+        try:
+            p = p.resolve().relative_to(repo.resolve())
+        except ValueError:
+            pass
+    return p.as_posix()
+
+
+def shallow_boundaries(repo: Path) -> list[str]:
+    path = repo / git(repo, "rev-parse", "--git-path", "shallow").strip()
+    try:
+        return sorted(path.read_text(encoding="ascii").split())
+    except FileNotFoundError:
+        return []
+
+
 def head(repo: Path) -> str | None:
     out = git(repo, "rev-parse", "--verify", "-q", "HEAD", check=False).strip()
     return out or None
@@ -229,5 +248,7 @@ def file_count_lines(repo: Path, rev: str, path: str) -> int:
     return out.count("\n")
 
 
-def reverted_shas(message: str) -> list[str]:
-    return re.findall(r"This reverts commit ([0-9a-f]{7,40})", message)
+def revert_references(message: str) -> list[tuple[str, str]]:
+    """Return each Git revert target and its selected mainline parent, if present."""
+    return re.findall(r"^This reverts commit ([0-9a-f]{7,64})"
+                      r"(?:,\s+reversing\s+changes made to ([0-9a-f]{7,64}))?\.$", message, re.M)

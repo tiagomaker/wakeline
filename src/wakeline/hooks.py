@@ -76,7 +76,7 @@ def targets(payload: dict) -> list[str]:
         words = shlex.split(command)
     except ValueError:
         words = command.split()
-    return [w for w in words if "/" in w or "." in w.lstrip(".")]
+    return [w for w in words if "/" in w or "." in w]
 
 
 def pre_edit(payload: dict) -> None:

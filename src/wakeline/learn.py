@@ -47,8 +47,9 @@ why, citing what actually happened (`why`);
 Requirement changes are not mistakes unless the agent missed a requirement it could have known. \
 Never write again a lesson the maintainer rejected (listed under "Rejected lessons"), nor one \
 that says the same thing. Merge lessons that say the same thing. Prefer fewer, sharper lessons over many vague ones; \
-zero lessons is a valid answer. Keep the `id` of an existing lesson you keep or refine; drop \
-existing lessons the cases no longer support only if they are contradicted.
+zero new lessons is a valid answer. Keep the `id` of an existing lesson you refine. Omitted \
+lessons are retained. To withdraw one whose evidence is ordinary evolution, explicitly list \
+all its supporting cases in noise_cases after reviewing them.
 Write in English."""
 
 SCHEMA = {
@@ -119,7 +120,7 @@ class LessonBook:
 
 
 def _glob(path: str, pattern: str) -> bool:
-    pattern = pattern.lstrip("./")
+    pattern = Path(pattern.removeprefix("/")).as_posix()
     if fnmatch.fnmatch(path, pattern):
         return True
     # "dir/**" should match the directory's files; "**/x" should match x at the root.
@@ -302,6 +303,8 @@ def learn(repo: Path, scan: Scan, max_cases: int = MAX_CASES, model: str | None 
         model = model or MODEL
         data, usage = {"api": _ask_api, "claude-code": _ask_claude_code}[chosen](text, model)
 
+    if load(repo) != previous:
+        raise RuntimeError("Lessons changed during this run. Run wakeline learn again with the updated book.")
     book, notes = validate(data, {c.id for c in all_cases}, previous, {c.id for c in picked})
     book.head, book.model, book.cases_seen = scan.head, model, len(picked)
     save(repo, book, scan)
@@ -317,14 +320,21 @@ def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1].rstrip() + "…"
 
 
+def _rule_key(rule: str) -> str:
+    return _clip(rule, LIMITS["rule"]).casefold()
+
+
 def validate(data: dict, known: set[str], previous: LessonBook | None,
              shown: set[str] | None = None) -> tuple[LessonBook, list[str]]:
     """Keep only lessons that cite cases that exist. A lesson whose evidence is all unknown would
     reach agents looking like an audited conclusion, so it is dropped, not saved with made-up ids."""
     import datetime
     notes = []
-    rejected_ids = {r.get("id") for r in (previous.rejected if previous else [])}
+    rejected = previous.rejected if previous else []
+    rejected_ids = {r.get("id") for r in rejected}
+    rejected_rules = {_rule_key(r["rule"]) for r in rejected if r.get("rule")}
     old = {l.id: l for l in (previous.lessons if previous else [])}
+    old_ids = {(_rule_key(l.rule), tuple(sorted(l.scope))): l.id for l in old.values() if l.id not in rejected_ids}
     today = datetime.date.today().isoformat()
     lessons, seen = [], set()
     for raw in data.get("lessons", []):
@@ -339,7 +349,8 @@ def validate(data: dict, known: set[str], previous: LessonBook | None,
             l["severity"] = "medium"
         if l["category"] not in SCHEMA["properties"]["lessons"]["items"]["properties"]["category"]["enum"]:
             l["category"] = "correctness"
-        if l["id"] in rejected_ids:
+        rule_key = _rule_key(l["rule"])
+        if l["id"] in rejected_ids or rule_key in rejected_rules:
             notes.append(f"dropped \"{l['title']}\": the maintainer rejected it (`wakeline forget`)")
             continue
         if not l["evidence"]:
@@ -347,16 +358,29 @@ def validate(data: dict, known: set[str], previous: LessonBook | None,
             continue
         if len(l["evidence"]) < len(cited):
             notes.append(f"\"{l['title']}\": ignored unknown evidence {', '.join(e for e in cited if e not in known)}")
-        while l["id"] in seen:
-            l["id"] += "-2"
+        if l["id"] not in old:
+            l["id"] = old_ids.get((rule_key, tuple(sorted(l["scope"]))), l["id"])
+        if l["id"] in seen:
+            notes.append(f"ignored duplicate lesson id {l['id']}")
+            continue
         seen.add(l["id"])
         l["added"] = old[l["id"]].added if l["id"] in old and old[l["id"]].added else today
         lessons.append(Lesson(**l))
+    shown = known if shown is None else shown
+    reviewed_noise = [c for c in dict.fromkeys(data.get("noise_cases", [])) if c in shown and c in known]
+    cited = {e for lesson in lessons for e in lesson.evidence}
+    withdrawn = set(reviewed_noise) - cited
+    for lesson in old.values():
+        if lesson.id in seen or lesson.id in rejected_ids or _rule_key(lesson.rule) in rejected_rules:
+            continue
+        if lesson.evidence and withdrawn.issuperset(lesson.evidence):
+            notes.append(f"retired {lesson.id}: all its evidence was reviewed as noise")
+        else:
+            lessons.append(lesson)
     # The latest verdict wins for the cases shown this time; cases not shown keep their earlier one.
-    cited = {e for l in lessons for e in l.evidence}
-    shown = shown or set()
+    cited = {e for lesson in lessons for e in lesson.evidence}
     noise = [c for c in (previous.noise_cases if previous else []) if c in known and c not in shown]
-    noise += [c for c in dict.fromkeys(data.get("noise_cases", [])) if c in known and c not in noise]
+    noise += reviewed_noise
     noise = [c for c in noise if c not in cited]
     book = LessonBook(lessons=lessons, noise_cases=noise, rejected=list(previous.rejected) if previous else [])
     return book, notes

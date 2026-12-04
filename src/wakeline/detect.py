@@ -9,30 +9,33 @@ from .gitio import Commit
 
 # Trailers and markers that coding agents leave in commits.
 _COAUTHOR = re.compile(r"^co-authored-by:\s*(.+?)\s*<([^>]*)>\s*$", re.I | re.M)
-_GENERATED = re.compile(r"generated with \[?(claude code|codex|cursor|aider|gemini)", re.I)
+_GENERATED = re.compile(r"^[ \t]*(?:🤖[ \t]*)?generated with \[?(claude code|codex|cursor|aider|gemini)\b", re.I | re.M)
 _CLAUDE_NAME = re.compile(r"^claude(\s+code)?(\s*\[bot\])?$|^claude[\s-]+(opus|sonnet|haiku|fable|mythos|\d)", re.I)
 
 
 def _agent_of(name: str, email: str) -> str | None:
     """The agent an identity belongs to. Claude, Devin and Jules are also people's names, and an
     address can contain any word, so a name alone is not enough: the identity must look like the
-    one the agent really signs with (its domain, its bot account, or its name with a model)."""
+    one the agent signs with, such as its service mailbox, bot account or model name."""
     n, e = name.strip().lower(), email.strip().lower()
     local, _, domain = e.rpartition("@")
-    bot = "[bot]" in e or "noreply" in e or not e
-    if domain.endswith("anthropic.com") or "claude[bot]" in local or (_CLAUDE_NAME.search(n) and (n != "claude" or bot)):
+    account = re.sub(r"^\d+\+", "", local) if domain == "users.noreply.github.com" else ""
+    if (e in {"noreply@anthropic.com", "claude@anthropic.com"} or account == "claude[bot]"
+            or (_CLAUDE_NAME.search(n) and n != "claude")):
         return "claude"
-    if re.search(r"\bcodex\b", n) or domain == "openai.com" or n.startswith(("gpt-", "chatgpt")):
+    if (e == "codex@openai.com" or account == "chatgpt-codex-connector[bot]" or
+            re.fullmatch(r"(?:openai )?codex(?:[ -]cli|\[bot\]| gpt-[\w.-]+)?|gpt-[\w.-]+|chatgpt", n)):
         return "codex"
-    if "copilot" in n or "copilot" in local:
+    if n in {"copilot", "github copilot", "copilot[bot]"} or account in {"copilot", "copilot[bot]", "copilot-swe-agent[bot]"}:
         return "copilot"
-    if domain == "cursor.com" or "cursoragent" in local or n in ("cursor", "cursor agent", "cursoragent"):
+    if e == "cursoragent@cursor.com" or n in ("cursor", "cursor agent", "cursoragent"):
         return "cursor"
-    if re.search(r"\baider\b", n) or domain == "aider.chat":
+    if n == "aider" or n.endswith("(aider)") or e == "aider@aider.chat":
         return "aider"
-    if re.search(r"\bgemini\b", n) or "google-labs-jules" in n + local:
+    if (re.fullmatch(r"gemini(?:[ -]cli|[ -]\d[\w. -]*)?", n) or
+            {n, account}.intersection({"gemini-code-assist[bot]", "google-labs-jules[bot]"})):
         return "gemini"
-    if "devin-ai" in n + local or re.search(r"^devin\s+ai\b", n):
+    if {n, account}.intersection({"devin ai", "devin-ai[bot]", "devin-ai-integration[bot]"}):
         return "devin"
     return None
 

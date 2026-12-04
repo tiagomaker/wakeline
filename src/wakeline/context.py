@@ -10,9 +10,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import cases as cases_mod
-from . import learn, stats
+from . import gitio, learn, stats
 from .detect import FIX, REVERT
-from .mine import Scan, cache_dir
+from .mine import SCHEMA, Scan, cache_dir
 
 MAX_SESSION_LESSONS = 8
 MAX_FILE_LESSONS = 4
@@ -48,6 +48,8 @@ def build_index(repo: Path, scan: Scan) -> dict:
     r = stats.build(scan)
     idx = {
         "head": scan.head,
+        "scan_schema": scan.schema,
+        "shallow_boundaries": scan.shallow_boundaries,
         "summary": {
             "ai_commits": r.overall.commits,
             "ai_lines": r.overall.lines,
@@ -65,7 +67,10 @@ def build_index(repo: Path, scan: Scan) -> dict:
 
 def load_index(repo: Path) -> dict | None:
     try:
-        return json.loads(index_path(repo).read_text(encoding="utf-8"))
+        idx = json.loads(index_path(repo).read_text(encoding="utf-8"))
+        if idx.get("scan_schema") == SCHEMA and idx.get("shallow_boundaries") == gitio.shallow_boundaries(repo):
+            return idx
+        return None
     except (OSError, json.JSONDecodeError):
         return None
 
@@ -85,9 +90,12 @@ def session_brief(repo: Path, idx: dict | None, book: learn.LessonBook | None) -
     given even where nothing has been scanned yet (a fresh clone, a new worktree)."""
     s = (idx or {}).get("summary") or {}
     has_lessons = bool(book and book.lessons)
-    if not s.get("ai_commits") and not has_lessons:
+    shallow = bool((idx or {}).get("shallow_boundaries"))
+    if not s.get("ai_commits") and not has_lessons and not shallow:
         return ""
     lines = ["wakeline: what happened to code AI agents committed in this repository."]
+    if shallow:
+        lines.append("Shallow clone: counts cover only visible commits with a known baseline.")
     if s.get("ai_commits"):
         head = (f"{_n(s['ai_commits'], 'commit')} with an AI agent marker, {_n(s['ai_lines'], 'line')}. "
                 f"{s['corrected_pct']}% of those lines were later removed by a commit that reads as a fix or a revert")

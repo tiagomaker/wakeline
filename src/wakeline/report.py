@@ -37,12 +37,13 @@ def text_report(repo: Path, scan: Scan, color: bool | None = None) -> str:
     r = stats.build(scan)
     o = r.overall
     out = [_c("1", f"wakeline · {repo.name}", on),
-           f"{r.total_commits} commits, {o.commits} with an AI agent marker ({o.lines} lines added in them)."]
+           f"{r.total_commits} commits, {o.commits} marked agent commits with measured additions ({o.lines} lines)."]
+    if scan.shallow_boundaries:
+        out.append("Shallow clone: attribution skips the history boundary. Fetch the full history for complete counts.")
     if scan.skipped:
         out.append(f"Left out {len(scan.skipped)} bulk agent commit(s) (imports and scaffolds).")
     if not o.commits:
-        out.append("No agent commits found. wakeline recognises Co-Authored-By trailers from Claude, Codex, "
-                   "Copilot, Cursor, Aider and Gemini.")
+        out.append("No marked commits with measurable added lines in this history.")
         return "\n".join(out)
     out += ["", _c("1", "Survival of agent-written lines", on), HEADER, _row("all agents", o)]
     if len(r.by_agent) > 1:
@@ -50,8 +51,8 @@ def text_report(repo: Path, scan: Scan, color: bool | None = None) -> str:
     out += ["", _c("1", "By model", on), HEADER]
     out += [_row(m, b) for m, b in sorted(r.by_model.items(), key=lambda kv: -kv[1].lines)]
     out += ["",
-            "  fixed: share of the lines later removed by a commit whose subject reads as a fix or a revert. It is",
-            "  an upper bound on mistakes: a fix of something else that touches an agent line counts too.",
+            "  fixed: share of measured lines removed in apparent fixes or reverts. Unrelated edits can count,",
+            "  while fixes with neutral subjects or only added lines can go uncounted.",
             "  settled: lines at least 14 days older than HEAD; the two 14-day rates count only these, so recent",
             "  code, which has had no time to be fixed, does not flatter a model. rework: removed for any reason.",
             "  An agent marker (Co-Authored-By and similar) says an agent took part in the commit, not that it",

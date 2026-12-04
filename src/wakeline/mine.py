@@ -19,7 +19,7 @@ from pathlib import Path
 from . import gitio
 from .detect import CHANGE, REVERT, authorship, change_kind, is_noise
 
-SCHEMA = 4
+SCHEMA = 5
 MAX_TIPS = 40  # heads remembered, so that switching branches only reads what is new
 SNIPPET = 14  # lines of code kept per side of an event
 # An agent commit this large is an import (a mirror, a scaffold, an initial dump), not authored code.
@@ -81,6 +81,7 @@ class Scan:
     ai_commits: dict[str, AICommit] = field(default_factory=dict)
     skipped: dict[str, str] = field(default_factory=dict)  # agent commits left out, and why
     events: list[Event] = field(default_factory=list)
+    shallow_boundaries: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -112,7 +113,7 @@ def cache_path(repo: Path) -> Path:
     return cache_dir(gitio.shared_root(repo)) / "scan.json"
 
 
-def load(repo: Path) -> Scan | None:
+def load(repo: Path, boundaries: list[str] | None = None) -> Scan | None:
     p = cache_path(repo)
     if not p.exists():
         return None
@@ -120,7 +121,9 @@ def load(repo: Path) -> Scan | None:
         d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    if d.get("schema") != SCHEMA:
+    if boundaries is None:
+        boundaries = gitio.shallow_boundaries(repo)
+    if d.get("schema") != SCHEMA or d.get("shallow_boundaries") != boundaries:
         return None
     return Scan.from_json(d)
 
@@ -162,12 +165,13 @@ def scan(repo: Path, full: bool = False, progress=None, workers: int | None = No
     """
     repo = gitio.repo_root(repo)
     head = gitio.head(repo)
-    s = None if full else load(repo)
+    boundaries = gitio.shallow_boundaries(repo)
+    if not head:
+        return Scan(shallow_boundaries=boundaries)
+    s = None if full else load(repo, boundaries)
     if s and s.head == head and len(s.processed) == s.total_commits:
         return s  # nothing new, and nothing from other branches to leave out
-    s = s or Scan()
-    if not head:
-        return s
+    s = s or Scan(shallow_boundaries=boundaries)
     if head not in s.tips:
         done = set(s.processed)
         todo = [c for c in gitio.commits(repo, head, *_known(s)) if c.sha not in done]
@@ -198,6 +202,7 @@ def _view(repo: Path, s: Scan, head: str) -> Scan:
         ai_commits={k: v for k, v in s.ai_commits.items() if k in reach},
         skipped={k: v for k, v in s.skipped.items() if k in reach},
         events=[e for e in s.events if e.later in reach and e.origin in reach],
+        shallow_boundaries=s.shallow_boundaries,
     )
 
 
@@ -211,8 +216,9 @@ def _process(repo: Path, s: Scan, todo: list[gitio.Commit], touched: dict, progr
     authors = {}
     candidates = []  # later commits that may rewrite agent lines
     seen_ai = bool(s.ai_commits)
+    boundaries = set(s.shallow_boundaries)
     for c in todo:
-        if len(c.parents) > 1:
+        if len(c.parents) > 1 or c.sha in boundaries:
             continue
         a = authorship(c)
         files = touched.get(c.sha, [])
@@ -305,14 +311,6 @@ class _Measured:
         return i >= 0 and line < ends[i]
 
 
-def _revert_covers(repo: Path, targets: list[str], origin: str) -> bool:
-    """Whether a revert of `targets` undoes `origin`: it is one of them, or a reverted merge brought it in."""
-    for t in targets:
-        if t == origin or (gitio.is_ancestor(repo, origin, t) and not gitio.is_ancestor(repo, origin, f"{t}^1")):
-            return True
-    return False
-
-
 def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: set[str], agent: str | None,
            measured: _Measured) -> list[Event]:
     kind = change_kind(c)
@@ -320,26 +318,30 @@ def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: se
     removed_total = sum(h.old_count for fd in diff if not fd.binary and not is_noise(fd.old_path or fd.new_path)
                         for h in fd.hunks)
 
-    # `git revert` names its target: the whole commit was undone.
-    named = gitio.reverted_shas(c.message)
-    reverted = set()
-    for short in named:
-        target = next((sha for sha in s.ai_commits if sha.startswith(short)), None)
-        if target:
-            o = s.ai_commits[target]
-            reverted.add(target)
-            events.append(Event(target, c.sha, "*", o.lines_added, REVERT, agent, c.subject,
-                                max(0, c.time - o.time), explicit_revert=True, later_removed=removed_total))
-    # A revert undoes the commit it names. Lines of other agent commits that it happens to
-    # remove were not reverted: for them it is an ordinary change.
-    targets = [t for t in (gitio.resolve(repo, short) for short in named) if t] if kind == REVERT else []
+    # The message identifies the target. Blame below measures how much was actually undone.
+    named = gitio.revert_references(c.message) if kind == REVERT else []
+    targets: dict[str, str | None] = {}
+    for ref, mainline_ref in named:
+        target = gitio.resolve(repo, ref)
+        if target and gitio.is_ancestor(repo, target, parent):
+            parents = gitio.git(repo, "show", "-s", "--format=%P", target).split()
+            mainline = parents[0] if len(parents) > 1 else None
+            if mainline_ref:
+                mainline = gitio.resolve(repo, mainline_ref)
+            if mainline_ref and mainline not in parents:
+                continue
+            targets[target] = mainline
     kinds: dict[str, str] = {}
 
     def kind_of(origin: str) -> str:
-        if kind != REVERT or not targets:
+        if not named:
             return kind
         if origin not in kinds:
-            kinds[origin] = REVERT if _revert_covers(repo, targets, origin) else CHANGE
+            covered = origin in targets or any(
+                mainline and gitio.is_ancestor(repo, origin, target) and not gitio.is_ancestor(repo, origin, mainline)
+                for target, mainline in targets.items()
+            )
+            kinds[origin] = REVERT if covered else CHANGE
         return kinds[origin]
 
     for fd in diff:
@@ -356,7 +358,7 @@ def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: se
             owners = []
             for k in range(h.old_count):
                 b = blame.get(h.old_start + k)
-                owners.append(b if b and b[0] != c.sha and b[0] not in reverted and b in measured else None)
+                owners.append(b if b and b[0] != c.sha and b in measured else None)
             groups: dict[tuple[str, str], list[int]] = {}
             for b in owners:
                 if b:
@@ -368,6 +370,7 @@ def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: se
                     origin, c.sha, path, len(lines), kind_of(origin), agent, c.subject,
                     max(0, c.time - s.ai_commits[origin].time),  # author dates: a rebase can put them out of order
                     _clip(removed), _clip(h.added),
-                    origin_path=origin_path, origin_lines=lines, later_removed=removed_total,
+                    explicit_revert=origin in targets, origin_path=origin_path, origin_lines=lines,
+                    later_removed=removed_total,
                 ))
     return events

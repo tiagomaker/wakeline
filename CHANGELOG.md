@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+
+- Reverts count the measured lines they actually remove. Partial rollbacks keep their diff evidence, and squashed commit messages can quote a revert without inflating the totals.
+- Shallow clones skip attribution at the history boundary and invalidate both scan and briefing caches after a fetch changes it.
+- MCP installation preserves existing registrations. Uninstall checks ownership and preserves customized entries.
+- A new learning run retains omitted lessons and blocks previously rejected rule text even when the model proposes a different ID.
+- Scoped lessons and file history now agree for hidden paths such as `.github/workflows/ci.yml` across CLI, MCP and hooks.
+- Personal addresses at AI vendors no longer label their authors as agents merely because of the company domain.
+
+### Changed
+
+- Long case diffs share the six available excerpts across implementation, tests and documentation.
+- Reports describe `fixed` as an observed edit rate. The accuracy section includes a reproducible eight-scenario exercise covering both missed defects and incidental edits.
+
 ## [0.2.0] - 2026-12-03
 
 Fixes from an external review and from a review of this release before it shipped. Each scenario is a regression test.

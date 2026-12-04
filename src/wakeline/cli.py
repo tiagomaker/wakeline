@@ -97,12 +97,12 @@ def cmd_forget(args) -> int:
 
 
 def cmd_lessons(args) -> int:
-    from . import context, learn, mine
+    from . import context, gitio, learn, mine
     repo = _repo(args)
     book = learn.load(repo)
     if args.path:
         scan = mine.scan(repo)
-        rel = Path(args.path).as_posix().lstrip("./")
+        rel = gitio.repo_path(repo, args.path)
         print(context.file_brief(repo, rel, context.build_index(repo, scan), book) or f"Nothing recorded for {rel}.")
         return 0
     if not book:
@@ -153,6 +153,8 @@ def cmd_survey(args) -> int:
             s = mine.scan(p)
         except GitError:
             continue
+        if s.shallow_boundaries:
+            print(f"{p.name}: shallow history, counts exclude the boundary commits.", file=sys.stderr)
         b = stats.build(s).overall
         if b.commits:
             rows.append((p.name, b))
