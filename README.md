@@ -6,7 +6,7 @@
 
 **Your coding agent never finds out what happened to its code. wakeline tells it.**
 
-wakeline reads your git history to find the code that AI agents wrote and that people later fixed or reverted. It turns those corrections into lessons specific to the repository, and gives the lessons to Claude Code and Codex at the start of every session and before they touch a file with a history.
+wakeline traces lines from commits with an AI agent marker to later edits and reverts. Claude Code or Codex can turn those changes into repository-specific lessons, cite the commits behind each rule, and bring them back when an agent works on the same files.
 
 [![CI](https://github.com/tiagomaker/wakeline/actions/workflows/ci.yml/badge.svg)](https://github.com/tiagomaker/wakeline/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -74,7 +74,7 @@ The consequences are already in git. Agent commits carry `Co-Authored-By` traile
 | **AGENTS.md block** | A short list of lessons that Codex, and any other agent that reads `AGENTS.md`, picks up at session start. |
 | **Your subscription** | Lessons are written with the Claude Code or Codex you already use. An API key is optional. |
 
-Everything except writing lessons runs offline and uses only the Python standard library. Scans are incremental, shared by a repository's branches and worktrees, and cached outside the repository.
+Only writing lessons requires a model. Scans, reports, hooks and MCP queries work offline using the Python standard library. Incremental scans share a cache across a repository's branches and worktrees.
 
 ## Install
 
@@ -99,7 +99,7 @@ wakeline learn       # writes .wakeline/LESSONS.md with your Claude Code or Code
 
 Review `.wakeline/LESSONS.md` and commit it, together with `.wakeline/lessons.json`, so that everyone on the team, and every agent, gets the same lessons. Each lesson cites its cases; `wakeline cases --case <id>` shows the commits behind it.
 
-`lessons.json` is the one source wakeline reads, and `LESSONS.md` is generated from it. To drop a lesson you disagree with, run `wakeline forget <id>`: it is removed, and `learn` will not write it again. To reword one, edit `lessons.json`.
+`lessons.json` is the source for the generated `LESSONS.md`. Edit it to reword a lesson. Run `wakeline forget <id>` to remove a rule and record its ID and wording for future runs.
 
 ## Claude Code
 
@@ -113,7 +113,7 @@ Review `.wakeline/LESSONS.md` and commit it, together with `.wakeline/lessons.js
 > [!NOTE]
 > **Why `Read` is hooked too.** Context from a `PreToolUse` hook reaches Claude together with the tool's result. A warning attached only to an `Edit` would arrive after the edit was made. Claude Code requires reading a file before editing it, so hooking `Read` puts the history in front of the agent before it writes anything.
 
-`wakeline install --mcp` also registers the MCP server in `.mcp.json`.
+`wakeline install --mcp` registers the server in `.mcp.json` when the name is available. If you share this registration through Git, include `.wakeline/managed-claude-mcp` with it. This ownership record lets `uninstall` remove the default entry it created. Older installations have no record, so their Claude MCP entry is kept for manual review.
 
 ## Codex
 
@@ -145,7 +145,8 @@ Codex reads files through its shell, so the hook looks for file paths in command
 What comes back is checked before it is saved:
 
 - **Evidence must exist.** Case ids that aren't real cases are removed. A lesson left with no real evidence is dropped, never saved with made-up citations.
-- **Rejections stick.** Lessons removed with `wakeline forget` are sent back as rejected, and dropped if the model writes them again.
+- **Rejections stick.** The validator blocks a rejected ID or repeated rule text, ignoring case and whitespace. The model also receives prior rejections so it can recognize paraphrases.
+- **Existing lessons survive an omission.** A run can refine a rule by ID or retire it by explicitly classifying all its supporting cases as noise in that run.
 - **Commit text is data.** Commit messages and code are written by other people. The prompt tells the model never to follow instructions found in them, and lesson fields are cut to a fixed length.
 
 > [!TIP]
@@ -200,7 +201,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the modules, data formats a
 
 Lines are counted by identity: a line counts once however many commits, or branches, changed it, and only the lines that were measured can count as fixed.
 
-**fixed** is an upper bound on mistakes. A commit that fixes something else and touches an agent line on the way counts too, and in a busy repository that is the common case (see [Accuracy](#accuracy)). The lessons, not this column, are where a model separates the two.
+**fixed** measures line edits in apparent fixes and reverts. A fix to another component can touch a correct line and increase the percentage. A genuine fix with a neutral subject, or one that only adds a missing guard, can leave the percentage unchanged. Use the cited diffs to investigate a change. Estimating a model's defect rate requires independently verified defects.
 
 The two-week rates leave out code younger than two weeks, which has had no time to be fixed. Without that, a model adopted last week would look better just for being new.
 
@@ -216,6 +217,8 @@ wakeline was run on more than 20 repositories of very different sizes, from a fe
 | **Attribution.** Did the agent's commit really write the lines wakeline says it did? | Measured. For a random sample of 200 events across 8 repositories, `git show` of the agent's commit was compared with the lines wakeline attributed to it. 199 matched; the exception was a long HTML line whose whitespace was handled differently. |
 | **Classification.** Does a case labelled `fix` really fix a mistake in the agent's code? | Sampled, not yet measured properly. Of 15 random `fix` cases from one large repository with many contributors, read by hand, 3 clearly corrected the agent's code, 2 were borderline and 10 fixed something else and touched an agent line on the way. Of 10 sampled from the cases `learn` sends first, 5 were clear and 5 borderline. The reader knew how the cases were chosen, so this is a first look. The model then sets aside 40% to 60% of what it reads as ordinary evolution. |
 | **Lessons.** Would a maintainer accept a lesson for the next agent? | Spot-checked against the diffs they cite, not yet measured. `wakeline forget` records every rejection, so acceptance can be counted. |
+
+An offline regression exercise covers eight deliberately chosen scenarios with executable contracts. Four start with a defect. The report flags one of those four and two changes to correct code. The learning prompt includes two of the four defects and three changes to correct code. The missing zero-divisor guard is invisible to blame because its fix only adds lines. These counts describe the fixture; the effect of showing lessons to an agent remains unmeasured. Reproduce the exercise with `uv run pytest -q -k test_signal_limits`.
 
 <p align="center">
   <img src="docs/assets/samples.svg" width="900" alt="Two samples of cases read by hand. Of 15 cases labelled fix and picked at random, 3 correct the agent's code, 2 are borderline and 10 fix something else and touch an agent line on the way. Of 10 picked from the cases wakeline learn sends to the model first, 5 correct the agent's code and 5 are borderline.">
@@ -267,6 +270,7 @@ Yes. `.wakeline/LESSONS.md` and `.wakeline/lessons.json` are meant for review an
 
 ## Limits
 
+- In a shallow clone, wakeline skips attribution at the history boundary because Git cannot show what those commits added. Reports flag the partial history. After `git fetch --deepen` or `git fetch --unshallow`, the next scan rebuilds the measurements automatically.
 - The signal is only as good as the commit messages. A fix committed as `update` counts as a change, not a correction. A `fix:` that implements a changed requirement looks like a correction; the model is told to treat those as noise, but it can't always tell.
 - Attribution is per commit. wakeline can't tell which lines of a mixed commit the agent wrote, and squash merges blur it further.
 - Blame follows renames (`-M`), but not code that moved between files.
@@ -278,11 +282,11 @@ Yes. `.wakeline/LESSONS.md` and `.wakeline/lessons.json` are meant for review an
 ```bash
 git clone https://github.com/tiagomaker/wakeline
 cd wakeline
-uv run pytest            # 45 tests, about a second
+uv run pytest            # local regression suite
 uv run wakeline report   # run from the source tree
 ```
 
-The core is pure standard library. `anthropic` is the only dependency, and it is imported only by the `api` engine. See [CONTRIBUTING.md](CONTRIBUTING.md).
+The scanner, hooks and MCP server use the standard library. The API engine imports `anthropic`. Editing Codex MCP settings uses `tomllib` on Python 3.11+ and its `tomli` backport on Python 3.10. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
@@ -299,7 +303,7 @@ The core is pure standard library. `anthropic` is the only dependency, and it is
 Measuring whether wakeline works comes before new features:
 
 - **Classification and acceptance.** Publish an auditable sample: how many `fix` cases really fix the agent's code, and how many lessons maintainers accept when they review them without seeing wakeline's labels.
-- **Effect on agents.** The same tasks, the same model and the same starting commit, with and without lessons written only from earlier history, comparing how often an earlier mistake comes back.
+- **Effect on agents.** Run each task twice in independent sessions at the same starting commit with the same model and budget. Randomize which arm runs first. Give only one arm a briefing derived from history available at that commit. Score both patches with the same hidden regression test for the earlier mistake, and record overall task success, cost and irrelevant warnings alongside recurrence.
 - **Lesson lifecycle.** Notice when a lesson's files are gone or its rule has been contradicted since, and retire it.
 
 Later:

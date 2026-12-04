@@ -8,9 +8,11 @@ from pathlib import Path
 
 from . import agents_md, learn
 
-MARK = "wakeline hook"
 CODEX_MCP_BEGIN = "# wakeline:begin"
 CODEX_MCP_END = "# wakeline:end"
+CODEX_BLOCK = (f"{CODEX_MCP_BEGIN}\n[mcp_servers.wakeline]\n"
+               f'command = "wakeline"\nargs = ["mcp"]\n{CODEX_MCP_END}\n')
+MCP_ENTRY = {"command": "wakeline", "args": ["mcp"]}
 
 
 def _command(sub: str) -> str:
@@ -54,7 +56,8 @@ def _strip(settings: dict) -> dict:
         groups = []
         for g in hooks[event]:
             g = dict(g)
-            g["hooks"] = [h for h in g.get("hooks", []) if MARK not in h.get("command", "")]
+            g["hooks"] = [h for h in g.get("hooks", []) if h.get("command") not in
+                          (_command("session-start"), _command("pre-edit"))]
             if g["hooks"]:
                 groups.append(g)
         if groups:
@@ -102,6 +105,72 @@ def codex_config(repo: Path) -> Path:
     return repo / ".codex" / "config.toml"
 
 
+def _claude_mcp(repo: Path, *, remove: bool) -> str:
+    mp = repo / ".mcp.json"
+    marker = repo / ".wakeline" / "managed-claude-mcp"
+    cfg = json.loads(mp.read_text(encoding="utf-8")) if mp.exists() else {}
+    servers = cfg.get("mcpServers", {})
+    if remove:
+        if not marker.exists():
+            return "Kept existing Claude MCP entry (no install record)." if "wakeline" in servers else ""
+        note = "Kept edited Claude MCP configuration." if "wakeline" in servers else ""
+        if servers.get("wakeline") == MCP_ENTRY:
+            del servers["wakeline"]
+            mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+            note = "MCP server removed from .mcp.json"
+        marker.unlink(missing_ok=True)
+        return note
+    if "wakeline" in servers:
+        return "Claude Code: using existing wakeline entry in .mcp.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    cfg.setdefault("mcpServers", {})["wakeline"] = MCP_ENTRY
+    mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    marker.write_text("wakeline manages the default .mcp.json entry\n", encoding="utf-8")
+    return "Claude Code: MCP server added to .mcp.json"
+
+
+def _codex_mcp(repo: Path, *, remove: bool) -> str:
+    cfg = codex_config(repo)
+    text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    if remove and CODEX_BLOCK not in text:
+        return ""
+    try:
+        import tomllib
+    except ImportError:  # Python 3.10
+        import tomli as tomllib
+
+    try:
+        before = tomllib.loads(text)
+        servers = before.get("mcp_servers", {})
+        if not isinstance(servers, dict):
+            return "Kept Codex config: mcp_servers already has a non-table value."
+        if remove:
+            if servers.get("wakeline") != MCP_ENTRY:
+                return "Kept edited Codex MCP configuration."
+            updated = text.replace(CODEX_BLOCK, "", 1)
+            # Removing a table may change which table later user settings belong to.
+            del servers["wakeline"]
+            after = tomllib.loads(updated)
+            if not servers and "mcp_servers" not in after:
+                before.pop("mcp_servers")
+            if before != after:
+                return "Kept Codex MCP block: removal would affect other settings."
+        else:
+            if "wakeline" in servers:
+                return "Codex: using existing mcp_servers.wakeline configuration"
+            updated = text + ("\n" if text and not text.endswith("\n") else "") + CODEX_BLOCK
+            tomllib.loads(updated)  # An existing inline table may be sealed.
+    except tomllib.TOMLDecodeError:
+        return "Kept Codex config: cannot edit the MCP table as valid TOML."
+    if updated.strip():
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(updated, encoding="utf-8")
+    else:
+        cfg.unlink()
+    return ("MCP server removed from .codex/config.toml" if remove else
+            "Codex: MCP server added to .codex/config.toml")
+
+
 def detect_agents() -> list[str]:
     found = [a for a, exe in (("claude", "claude"), ("codex", "codex")) if shutil.which(exe)]
     return found or ["claude"]
@@ -116,11 +185,7 @@ def install(repo: Path, agents: list[str] | None = None, shared: bool = False, m
         _merge_hooks(path, claude_hooks())
         notes.append(f"Claude Code: hooks added to {path.relative_to(repo)}")
         if mcp:
-            mp = repo / ".mcp.json"
-            cfg = json.loads(mp.read_text(encoding="utf-8")) if mp.exists() else {}
-            cfg.setdefault("mcpServers", {})["wakeline"] = {"command": "wakeline", "args": ["mcp"]}
-            mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-            notes.append("Claude Code: MCP server added to .mcp.json")
+            notes.append(_claude_mcp(repo, remove=False))
     if "codex" in agents:
         path = codex_hooks_file(repo)
         _merge_hooks(path, codex_hooks())
@@ -133,14 +198,7 @@ def install(repo: Path, agents: list[str] | None = None, shared: bool = False, m
             except agents_md.BlockError as exc:
                 notes.append(f"warning: {exc}")
         if mcp:
-            cfg = codex_config(repo)
-            text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
-            if CODEX_MCP_BEGIN not in text:
-                block = (f"{CODEX_MCP_BEGIN}\n[mcp_servers.wakeline]\ncommand = \"wakeline\"\n"
-                         f"args = [\"mcp\"]\n{CODEX_MCP_END}\n")
-                cfg.parent.mkdir(parents=True, exist_ok=True)
-                cfg.write_text((text.rstrip() + "\n\n" if text.strip() else "") + block, encoding="utf-8")
-            notes.append("Codex: MCP server added to .codex/config.toml")
+            notes.append(_codex_mcp(repo, remove=False))
 
     if not shutil.which("wakeline"):
         notes.append("warning: `wakeline` is not on PATH, so the hooks cannot run yet. "
@@ -153,23 +211,10 @@ def uninstall(repo: Path) -> list[str]:
     for path in (claude_settings(repo, False), claude_settings(repo, True), codex_hooks_file(repo)):
         if _unmerge_hooks(path):
             notes.append(f"hooks removed from {path.relative_to(repo)}")
-    mp = repo / ".mcp.json"
-    if mp.exists():
-        cfg = json.loads(mp.read_text(encoding="utf-8"))
-        if cfg.get("mcpServers", {}).pop("wakeline", None):
-            mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-            notes.append("MCP server removed from .mcp.json")
-    cfg = codex_config(repo)
-    if cfg.exists():
-        text = cfg.read_text(encoding="utf-8")
-        start, end = text.find(CODEX_MCP_BEGIN), text.find(CODEX_MCP_END)
-        if start >= 0 and end > start:
-            rest = (text[:start] + text[end + len(CODEX_MCP_END):]).strip()
-            if rest:
-                cfg.write_text(rest + "\n", encoding="utf-8")
-            else:
-                cfg.unlink()
-            notes.append("MCP server removed from .codex/config.toml")
+    for edit in (_claude_mcp, _codex_mcp):
+        note = edit(repo, remove=True)
+        if note:
+            notes.append(note)
     try:
         if agents_md.remove(repo):
             notes.append("lessons block removed from AGENTS.md")

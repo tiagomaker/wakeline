@@ -34,11 +34,12 @@ wakeline does not read your files outside git, your environment variables or you
 | `<repo>/.wakeline/lessons.json`, `<repo>/.wakeline/LESSONS.md` | The lessons | `learn` |
 | `<repo>/.claude/settings.local.json` (or `settings.json` with `--shared`) | Two hook entries | `install` with Claude Code |
 | `<repo>/.mcp.json` | One MCP server entry | `install --mcp` with Claude Code |
+| `<repo>/.wakeline/managed-claude-mcp` | Ownership record for the default Claude MCP entry | Created alongside a new entry and removed on uninstall |
 | `<repo>/.codex/hooks.json` | Two hook entries | `install` with Codex |
 | `<repo>/.codex/config.toml` | One `[mcp_servers.wakeline]` block between `# wakeline:begin` and `# wakeline:end` | `install --mcp` with Codex |
 | `<repo>/AGENTS.md` | One block between `<!-- wakeline:begin -->` and `<!-- wakeline:end -->` | `install` with Codex, refreshed by `learn` |
 
-When it changes a settings file, wakeline only adds or removes its own entries, which it recognises by the `wakeline hook` command or by its markers. It keeps every other entry and key as it was.
+Wakeline recognizes its hook commands, its Claude MCP install record and its generated Codex MCP block. Existing MCP registrations and user-edited server settings are preserved on uninstall.
 
 The cache location follows `XDG_CACHE_HOME`. `WAKELINE_CACHE` overrides it.
 

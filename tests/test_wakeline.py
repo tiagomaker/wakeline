@@ -196,13 +196,13 @@ def test_mcp(story):
 def test_install_keeps_other_hooks(tmp_path):
     settings = tmp_path / ".claude" / "settings.local.json"
     settings.parent.mkdir()
-    other = {"type": "command", "command": "echo hi"}
+    other = {"type": "command", "command": "notify 'wakeline hook completed'"}
     settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [other]}]}, "model": "x"}))
     install.install(tmp_path, agents=["claude"])
     install.install(tmp_path, agents=["claude"])  # idempotent
     d = json.loads(settings.read_text())
     cmds = [h["command"] for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
-    assert cmds.count("wakeline hook pre-edit") == 1 and "echo hi" in cmds
+    assert cmds.count("wakeline hook pre-edit") == 1 and other["command"] in cmds
     install.uninstall(tmp_path)
     d = json.loads(settings.read_text())
     assert d == {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [other]}]}, "model": "x"}
@@ -441,19 +441,23 @@ def test_revert_counts_only_for_what_it_names(empty):
     assert [(e.kind, e.lines) for e in events] == [("change", 1)]
 
 
-def test_reverting_a_merge_reverts_the_agent_commits_it_brought(empty):
+@pytest.mark.parametrize("mainline", [1, 2])
+def test_reverting_a_merge_reverts_the_agent_commits_it_brought(empty, mainline):
     repo = empty
     git(repo, "checkout", "-q", "-b", "feat")
     write(repo, "f.py", "x = 1\ny = 2\n")
-    agent = do_commit(repo, "feat: f" + CLAUDE, T0 + 100)
+    feature_agent = do_commit(repo, "feat: f" + CLAUDE, T0 + 100)
     git(repo, "checkout", "-q", "main")
+    write(repo, "main.py", "main_x = 1\nmain_y = 2\n")
+    main_agent = do_commit(repo, "feat: main" + CLAUDE, T0 + 120)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(repo), "GIT_AUTHOR_DATE": f"{T0 + 200} +0000",
            "GIT_COMMITTER_DATE": f"{T0 + 200} +0000"}
     subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-ff", "-m", "Merge feat", "feat"], check=True, env=env)
-    subprocess.run(["git", "-C", str(repo), "revert", "--no-edit", "-m", "1", "HEAD"], check=True, env=env,
+    subprocess.run(["git", "-C", str(repo), "revert", "--no-edit", "-m", str(mainline), "HEAD"], check=True, env=env,
                    capture_output=True)
     s = mine.scan(repo)
-    assert [(e.origin, e.kind, e.lines) for e in s.events] == [(agent, REVERT, 2)]
+    origin = feature_agent if mainline == 1 else main_agent
+    assert [(e.origin, e.kind, e.lines) for e in s.events] == [(origin, REVERT, 2)]
     assert stats.build(s).overall.reverted == 2
 
 
@@ -549,3 +553,235 @@ def test_noise_verdicts_last_until_the_case_is_judged_again():
     data = {"lessons": [dict(lesson, evidence=["old-seen"])], "noise_cases": ["new"]}
     book, _ = learn.validate(data, {"old-unseen", "old-seen", "new"}, before, shown={"old-seen", "new"})
     assert book.noise_cases == ["old-unseen", "new"]  # judged again and cited now; "gone" no longer exists
+
+
+def test_revert_requires_removed_lines_from_its_target(empty):
+    repo = empty
+    write(repo, "flags.py", "alpha = True\nbeta = True\n")
+    origin = do_commit(repo, "Add flags" + CLAUDE, T0 + 100)
+    write(repo, "flags.py", "alpha = True\nbeta = True\ngamma = True\n")
+    do_commit(repo, f"Introduce gamma\n\nSquashed draft:\nThis reverts commit {origin}.", T0 + 200)
+    assert not mine.scan(repo).events
+
+    write(repo, "flags.py", "alpha = True\ngamma = True\n")
+    do_commit(repo, f'Revert "Add flags"\n\nThis reverts commit {origin}.', T0 + 300)
+    scan = mine.scan(repo)
+    assert stats.build(scan).overall.reverted == 1
+    case, = cases.build(scan)
+    assert case.kind == REVERT and case.path_lines == {"flags.py": 1}
+    assert case.hunks == [("flags.py", ["beta = True"], [])]
+
+
+@pytest.mark.parametrize(
+    "name,before,after,expected,updated_expected,days,subject,defect,alert,candidate",
+    [
+        ("threshold", "x > 2", "x >= 2", True, True, 1, "fix: include threshold", True, True, True),
+        ("multiplier", "x * 2", "x * 3", 6, 6, 1, "Use contract multiplier", True, False, True),
+        ("guard", "10 // x", "10 // x", 0, 0, 1, "fix: handle zero divisor", True, False, False),
+        ("offset", "x - 1", "x + 1", 3, 3, 7, "Align offsets", True, False, False),
+        ("incidental", "x + 1", "1 + x", 3, 3, 1, "fix: repair legacy rate", False, True, True),
+        ("feature", "x * 2", "x * 3", 4, 6, 1, "feat: triple payout", False, False, True),
+        ("policy", "x >= 2", "x > 2", True, False, 1, "fix: apply new eligibility policy", False, True, True),
+        ("stable", "x + 2", None, 4, 4, 0, "", False, False, False),
+    ],
+)
+def test_signal_limits(empty, name, before, after, expected, updated_expected, days, subject,
+                       defect, alert, candidate):
+    """One marked implementation per scenario. The contract and its later revisions are known."""
+    import runpy
+    repo = empty
+    path = "service.py"
+
+    def implement(expr, guard=False):
+        check = "    if x == 0:\n        return 0\n" if guard else ""
+        write(repo, path, f"def value(x):\n{check}    return {expr}\n")
+
+    def meets(contract):
+        try:
+            value = runpy.run_path(str(repo / path))["value"](0 if name == "guard" else 2)
+            return value == contract
+        except ZeroDivisionError:
+            return False
+
+    if name == "incidental":
+        write(repo, "legacy.py", "rate = 999\n")
+        do_commit(repo, "Initial legacy rate", T0 + 1)
+    implement(before)
+    do_commit(repo, f"Implement {name}" + CODEX, T0 + 10)
+    assert meets(expected) == (not defect)
+    if after is not None:
+        implement(after, guard=name == "guard")
+        if name == "incidental":
+            write(repo, "legacy.py", "rate = 3\n")
+        do_commit(repo, subject, T0 + 10 + days * DAY)
+    assert meets(updated_expected)
+    scan = mine.scan(repo)
+    assert bool(stats.build(scan).overall.corrected) == alert
+    assert (path in context.build_index(repo, scan)["files"]) == alert
+    _, prompt, _, _ = learn.learn(repo, scan, dry_run=True)
+    assert ("### case " in prompt) == candidate
+
+
+def test_shallow_fetch_refreshes_scan_and_hooks_at_same_head(empty, tmp_path):
+    from wakeline.report import text_report
+    repo = empty
+    write(repo, "old.py", "human = 1\n")
+    do_commit(repo, "Human baseline", T0 + 100)
+    write(repo, "service.py", "agent = 1\n")
+    do_commit(repo, "Implement service" + CLAUDE, T0 + 200)
+    clone = tmp_path / "shallow"
+    git(repo, "clone", "-q", "--depth=1", repo.as_uri(), str(clone))
+    first = mine.scan(clone)
+    assert first.total_commits == 1 and not first.ai_commits
+    assert "Shallow clone" in text_report(clone, first)
+    index = context.build_index(clone, first)
+    assert "Shallow clone" in context.session_brief(clone, index, None)
+
+    git(clone, "fetch", "-q", "--deepen=1")
+    assert context.load_index(clone) is None
+    second = hooks.refresh(clone)
+    assert second["head"] == first.head and second["summary"]["ai_lines"] == 1
+    assert second["shallow_boundaries"] and second["shallow_boundaries"] != first.shallow_boundaries
+    git(clone, "fetch", "-q", "--unshallow")
+    assert hooks.refresh(clone)["shallow_boundaries"] == []
+    scan = mine.scan(clone)
+    assert scan.head == first.head and scan.total_commits == 3
+    assert stats.build(scan) == stats.build(mine.scan(clone, full=True))
+
+
+@pytest.mark.parametrize("email", ["ana@openai.com", "ana@anthropic.com", "ana@cursor.com", "ana@aider.chat"])
+def test_company_domain_is_not_a_signature(email):
+    identity = f"Ana Silva <{email}>"
+    assert authorship(commit("Feature", author=identity)).agent is None
+    assert authorship(commit("Feature", f"\n\nCo-authored-by: {identity}")).agent is None
+
+
+def test_agent_names_in_prose_and_human_names():
+    assert authorship(commit("Document code generated with Codex")).agent is None
+    assert authorship(commit("Feature", author="Gemini Tran <gemini@example.org>")).agent is None
+    assert authorship(commit("Feature", author="Codex Rivera <rivera@openai.com>")).agent is None
+
+
+@pytest.mark.parametrize("existing", [install.MCP_ENTRY, {"command": "team-wrapper"}])
+def test_mcp_install_preserves_preexisting_entries(tmp_path, existing):
+    claude = tmp_path / ".mcp.json"
+    claude.write_text(json.dumps({"mcpServers": {"wakeline": existing}}))
+    codex = install.codex_config(tmp_path)
+    codex.parent.mkdir()
+    original = """[mcp_servers.'wakeline']\ncommand = "custom"\n"""
+    codex.write_text(original)
+    install.install(tmp_path, agents=["claude", "codex"], mcp=True)
+    install.uninstall(tmp_path)
+    assert json.loads(claude.read_text())["mcpServers"]["wakeline"] == existing
+    assert codex.read_text() == original
+
+
+def test_mcp_uninstall_only_removes_owned_unmodified_settings(tmp_path):
+    mp = tmp_path / ".mcp.json"
+    mp.write_text('{"mcpServers":{"other":{"command":"local"}}}')
+    cfg = install.codex_config(tmp_path)
+    cfg.parent.mkdir()
+    cfg.write_text("# Team settings\n")
+    for _ in range(2):
+        install.install(tmp_path, agents=["claude", "codex"], mcp=True)
+    assert cfg.read_text().count("[mcp_servers.wakeline]") == 1
+    install.uninstall(tmp_path)
+    assert json.loads(mp.read_text()) == {"mcpServers": {"other": {"command": "local"}}}
+    assert cfg.read_text() == "# Team settings\n"
+
+    install.install(tmp_path, agents=["claude", "codex"], mcp=True)
+    custom = mp.read_text().replace('"command": "wakeline"', '"command": "team-wrapper"')
+    mp.write_text(custom)
+    cfg.write_text(cfg.read_text() + 'timeout = 45\n')
+    install.uninstall(tmp_path)
+    assert mp.read_text() == custom and cfg.read_text().endswith("timeout = 45\n")
+    assert "[mcp_servers.wakeline]" in cfg.read_text()
+
+
+def test_codex_mcp_skips_sealed_or_invalid_tables(tmp_path):
+    cfg = install.codex_config(tmp_path)
+    cfg.parent.mkdir()
+    for existing in ['mcp_servers = { other = { command = "local" } }\n', '[invalid']:
+        cfg.write_text(existing)
+        notes = install.install(tmp_path, agents=["codex"], mcp=True)
+        assert cfg.read_text() == existing
+        assert any("Kept Codex config" in n for n in notes)
+
+
+def test_forget_blocks_same_rule_under_another_id_and_omissions_survive(story, monkeypatch):
+    repo, *_ = story
+    scan = mine.scan(repo)
+    ids = [c.id for c in cases.build(scan)]
+    raw = dict(id="guard", title="Guard", rule="Respect the quota.", why="Contract", severity="high",
+               category="product", scope=["app/**"], evidence=ids)
+    run_learn(repo, scan, monkeypatch, {"lessons": [raw], "noise_cases": []})
+    renamed = dict(raw, id="renamed", rule="respect   the quota.")
+    book, *_ = run_learn(repo, scan, monkeypatch, {"lessons": [renamed], "noise_cases": []})
+    assert [l.id for l in book.lessons] == ["guard"]
+    for noise in ([], ids[:1]):
+        book, *_ = run_learn(repo, scan, monkeypatch, {"lessons": [], "noise_cases": noise})
+        assert [l.id for l in book.lessons] == ["guard"]
+    learn.forget(repo, "guard")
+    book, *_ = run_learn(repo, scan, monkeypatch, {"lessons": [dict(raw, id="third-id")], "noise_cases": []})
+    assert not book.lessons and book.rejected[0]["id"] == "guard"
+
+
+def test_learn_preserves_rejection_made_while_model_was_running(story, monkeypatch):
+    repo, *_ = story
+    scan = mine.scan(repo)
+    fake_lessons(repo, scan)
+
+    def answer(text, model):
+        learn.forget(repo, "reopened-chats")
+        return {"lessons": [], "noise_cases": []}, "mock"
+
+    monkeypatch.setattr(learn, "_ask_claude_code", answer)
+    with pytest.raises(RuntimeError, match="changed during this run"):
+        learn.learn(repo, scan, engine="claude-code")
+    assert learn.load(repo).rejected[0]["id"] == "reopened-chats"
+
+
+def test_explicit_noise_retires_only_after_all_evidence_is_reviewed():
+    lesson = learn.Lesson("rule", "T", "R", "W", ["**"], ["a", "b"], "low", "product")
+    old = learn.LessonBook(lessons=[lesson])
+    response = {"noise_cases": ["a", "b"], "lessons": []}
+    kept, _ = learn.validate(response, {"a", "b"}, old, shown={"a"})
+    assert kept.lessons == [lesson]
+    retired, _ = learn.validate(response, {"a", "b"}, old, shown={"a", "b"})
+    assert not retired.lessons and retired.noise_cases == ["a", "b"]
+
+
+def test_dot_paths_in_hooks_cli_and_mcp(empty, monkeypatch, capsys):
+    from wakeline import cli
+    repo = empty
+    path = ".github/workflows/ci.yml"
+    write(repo, path, "runs-on: linux\n")
+    do_commit(repo, "Configure runner" + CLAUDE, T0 + 10)
+    write(repo, path, "runs-on: ubuntu-latest\n")
+    do_commit(repo, "fix: choose runner", T0 + 20)
+    scan = mine.scan(repo)
+    lesson = learn.Lesson("runner", "Runner", "Use known runners.", "CI needs it.", ["./.github/**"],
+                          [cases.build(scan)[0].id], "high", "tooling")
+    learn.save(repo, learn.LessonBook(lessons=[lesson]))
+    context.build_index(repo, scan)
+    assert hooks.targets({"tool_input": {"command": "cat .env"}}) == [".env"]
+    for arg in (path, "./" + path, str(repo / path)):
+        cli.main(["lessons", arg, "--repo", str(repo)])
+        for result in (capsys.readouterr().out, Server(repo).lessons(arg)):
+            assert "Use known runners." in result and "fix: choose runner" in result
+        assert path in Server(repo).cases(path=arg)
+    payload = {"cwd": str(repo), "session_id": "hidden", "tool_input": {"command": "cat " + path}}
+    output = run_hook("pre-edit", payload, monkeypatch)["hookSpecificOutput"]["additionalContext"]
+    assert "Use known runners." in output and "fix: choose runner" in output
+
+
+def test_prompt_includes_implementation_tests_and_documentation(story):
+    repo, *_ = story
+    scan = mine.scan(repo)
+    case = cases.build(scan)[0]
+    paths = ["README.md"] * 20 + ["src/a.py"] * 8 + ["src/b.py", "tests/test_a.py"]
+    case.hunks = [(p, [f"old line {i}"], ["new"]) for i, p in enumerate(paths)]
+    prompt = learn.prompt(scan, [case], None)
+    rendered = [ln[4:] for ln in prompt.splitlines() if ln.startswith("--- ")]
+    assert len(rendered) == 6 and set(rendered[:4]) == set(paths)
+    assert "24 more hunks" in prompt

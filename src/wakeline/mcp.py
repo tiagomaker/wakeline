@@ -51,21 +51,12 @@ class Server:
     def _scan(self) -> mine.Scan:
         return mine.scan(self.repo)
 
-    def _rel(self, path: str) -> str:
-        p = Path(path)
-        if p.is_absolute():
-            try:
-                return p.resolve().relative_to(self.repo.resolve()).as_posix()
-            except ValueError:
-                return path
-        return p.as_posix().lstrip("./")
-
     def lessons(self, path: str | None = None) -> str:
         book = learn.load(self.repo)
         if path:
             scan = self._scan()
             idx = context.build_index(self.repo, scan)
-            rel = self._rel(path)
+            rel = gitio.repo_path(self.repo, path)
             text = context.file_brief(self.repo, rel, idx, book)
             wide = [l for l in (book.ranked() if book else []) if l.repo_wide]
             if wide:
@@ -80,7 +71,7 @@ class Server:
         if case:
             found = [c for c in found if c.id == case]
         if path:
-            rel = self._rel(path)
+            rel = gitio.repo_path(self.repo, path)
             found = [c for c in found if rel in c.paths]
         return "\n".join(cases.render(c) for c in found[:limit]) or "No matching cases."
 

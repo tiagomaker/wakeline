@@ -73,7 +73,7 @@ def measure(commit: AICommit, events: list[Event], head_time: int) -> Bucket:
     sets = {k: set() for k in ("corrected", "early", "rewritten", "reverted", "tweaked", "by_human")}
     b = Bucket(commits=1, lines=commit.lines_added)
     for e in events:
-        ids = measured if e.explicit_revert else e.line_ids() & measured
+        ids = e.line_ids() & measured
         if not ids:
             continue
         if e.delay <= EARLY:
@@ -117,10 +117,9 @@ def build(scan: Scan) -> Report:
     for e in scan.events:
         if not is_correction(e) or e.origin not in scan.ai_commits:
             continue
-        ids = scan.ai_commits[e.origin].line_ids() if e.explicit_revert else e.line_ids()
-        if e.path != "*":
-            files[e.path] |= {(e.origin, *i) for i in ids}
-            fixers[e.path].add(e.later)
+        ids = e.line_ids()
+        files[e.path] |= {(e.origin, *i) for i in ids}
+        fixers[e.path].add(e.later)
         w = worst[e.origin]
         w[0] |= ids
         if e.later_subject not in w[1]:
