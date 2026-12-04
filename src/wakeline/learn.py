@@ -249,7 +249,10 @@ def _ask_claude_code(text: str, model: str) -> tuple[dict, str]:
            "--system-prompt", SYSTEM, "--tools", "", "--no-session-persistence", "--model", model]
     # Run outside the repository so its own hooks (wakeline's included) stay out of the analysis.
     with tempfile.TemporaryDirectory() as tmp:
-        proc = subprocess.run(cmd, input=text, capture_output=True, text=True, cwd=tmp, timeout=1800)
+        try:
+            proc = subprocess.run(cmd, input=text, capture_output=True, text=True, cwd=tmp, timeout=1800)
+        except FileNotFoundError:
+            raise RuntimeError("`claude` is not on PATH: install Claude Code or choose another --engine.")
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -274,8 +277,11 @@ def _ask_codex(text: str, model: str | None) -> tuple[dict, str]:
         if model:
             cmd += ["--model", model]
         cmd.append("-")  # read the prompt from stdin
-        proc = subprocess.run(cmd, input=SYSTEM + "\n\n" + text, capture_output=True, text=True,
-                              cwd=tmp, timeout=1800)
+        try:
+            proc = subprocess.run(cmd, input=SYSTEM + "\n\n" + text, capture_output=True, text=True,
+                                  cwd=tmp, timeout=1800)
+        except FileNotFoundError:
+            raise RuntimeError("`codex` is not on PATH: install Codex or choose another --engine.")
         raw = answer.read_text(encoding="utf-8") if answer.exists() else ""
     if proc.returncode != 0 or not raw.strip():
         raise RuntimeError(f"codex exec failed: {(proc.stderr or proc.stdout).strip()[-500:]}")

@@ -116,7 +116,12 @@ def _claude_mcp(repo: Path, *, remove: bool) -> str:
         note = "Kept edited Claude MCP configuration." if "wakeline" in servers else ""
         if servers.get("wakeline") == MCP_ENTRY:
             del servers["wakeline"]
-            mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+            if not servers:
+                del cfg["mcpServers"]
+            if cfg:
+                mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+            else:
+                mp.unlink()  # nothing else is in it: an empty file would stay behind in `git status`
             note = "MCP server removed from .mcp.json"
         marker.unlink(missing_ok=True)
         return note
@@ -131,8 +136,10 @@ def _claude_mcp(repo: Path, *, remove: bool) -> str:
 
 def _codex_mcp(repo: Path, *, remove: bool) -> str:
     cfg = codex_config(repo)
-    text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
-    if remove and CODEX_BLOCK not in text:
+    text = cfg.read_bytes().decode("utf-8") if cfg.exists() else ""  # as on disk, CRLF included
+    nl = "\r\n" if "\r\n" in text else "\n"
+    block = CODEX_BLOCK.replace("\n", nl)
+    if remove and block not in text:
         return ""
     try:
         import tomllib
@@ -147,7 +154,7 @@ def _codex_mcp(repo: Path, *, remove: bool) -> str:
         if remove:
             if servers.get("wakeline") != MCP_ENTRY:
                 return "Kept edited Codex MCP configuration."
-            updated = text.replace(CODEX_BLOCK, "", 1)
+            updated = text.replace(block, "", 1)
             # Removing a table may change which table later user settings belong to.
             del servers["wakeline"]
             after = tomllib.loads(updated)
@@ -158,13 +165,13 @@ def _codex_mcp(repo: Path, *, remove: bool) -> str:
         else:
             if "wakeline" in servers:
                 return "Codex: using existing mcp_servers.wakeline configuration"
-            updated = text + ("\n" if text and not text.endswith("\n") else "") + CODEX_BLOCK
+            updated = text + (nl if text and not text.endswith("\n") else "") + block
             tomllib.loads(updated)  # An existing inline table may be sealed.
     except tomllib.TOMLDecodeError:
         return "Kept Codex config: cannot edit the MCP table as valid TOML."
     if updated.strip():
         cfg.parent.mkdir(parents=True, exist_ok=True)
-        cfg.write_text(updated, encoding="utf-8")
+        cfg.write_text(updated, encoding="utf-8", newline="")
     else:
         cfg.unlink()
     return ("MCP server removed from .codex/config.toml" if remove else

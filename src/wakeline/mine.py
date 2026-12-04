@@ -19,7 +19,7 @@ from pathlib import Path
 from . import gitio
 from .detect import CHANGE, REVERT, authorship, change_kind, is_noise
 
-SCHEMA = 5
+SCHEMA = 6
 MAX_TIPS = 40  # heads remembered, so that switching branches only reads what is new
 SNIPPET = 14  # lines of code kept per side of an event
 # An agent commit this large is an import (a mirror, a scaffold, an initial dump), not authored code.
@@ -101,11 +101,15 @@ def data_dir(repo: Path) -> Path:
     return repo / ".wakeline"
 
 
+def cache_root() -> Path:
+    """Where the scans and the hooks' session state go: WAKELINE_CACHE, else the user's cache directory."""
+    return Path(os.environ.get("WAKELINE_CACHE") or Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "wakeline")
+
+
 def cache_dir(repo: Path) -> Path:
     """Scans are rebuilt from git at will, so they stay out of the repository."""
-    base = Path(os.environ.get("WAKELINE_CACHE") or Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "wakeline")
     key = hashlib.sha1(str(repo.resolve()).encode()).hexdigest()[:10]
-    return base / "repos" / f"{repo.name}-{key}"
+    return cache_root() / "repos" / f"{repo.name}-{key}"
 
 
 def cache_path(repo: Path) -> Path:

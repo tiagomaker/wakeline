@@ -16,7 +16,7 @@ MAX_HOOK_COMMITS = 300  # beyond this, leave the rescan to `wakeline scan`
 
 
 def _state_dir() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "wakeline" / "sessions"
+    return mine.cache_root() / "sessions"
 
 
 def _emit(event: str, text: str) -> None:

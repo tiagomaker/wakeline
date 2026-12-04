@@ -785,3 +785,165 @@ def test_prompt_includes_implementation_tests_and_documentation(story):
     rendered = [ln[4:] for ln in prompt.splitlines() if ln.startswith("--- ")]
     assert len(rendered) == 6 and set(rendered[:4]) == set(paths)
     assert "24 more hunks" in prompt
+
+
+# --- regressions from running every documented command on throwaway repositories ----------------
+
+def test_blame_keeps_the_file_name_of_a_commit_seen_before(empty):
+    """Porcelain blame names a commit's file once. After a rename, the agent's second group of
+    lines came without a name and took the one of the commit printed just before it."""
+    repo = empty
+    write(repo, "old.py", "def a():\n    return 1\n\n\ndef b():\n    return 2\n")
+    do_commit(repo, "feat: helpers" + CLAUDE, T0 + 100)
+    git(repo, "mv", "old.py", "new.py")
+    do_commit(repo, "Rename old.py", T0 + 200)
+    write(repo, "new.py", "def a():\n    return 1\n\nLIMIT = 10\n\ndef b():\n    return 2\n")
+    do_commit(repo, "Add LIMIT", T0 + 300)
+    write(repo, "new.py", "def a():\n    return 10\n\nLIMIT = 99\n\ndef b():\n    return 20\n")
+    do_commit(repo, "fix: a and b returned the wrong values", T0 + 400)
+    scan = mine.scan(repo)
+    assert sorted(n for e in scan.events for n in e.origin_lines) == [2, 6]
+    assert {e.origin_path for e in scan.events} == {"old.py"}
+    assert stats.build(scan).overall.corrected == 2
+
+
+def test_noprefix_config_keeps_a_top_level_directory_named_a(empty):
+    repo = empty
+    git(repo, "config", "diff.noprefix", "true")
+    write(repo, "a/mod.py", "one = 1\ntwo = 2\n")
+    do_commit(repo, "feat: mod" + CLAUDE, T0 + 100)
+    write(repo, "a/mod.py", "one = 11\ntwo = 2\n")
+    do_commit(repo, "fix: one", T0 + 200)
+    scan = mine.scan(repo)
+    assert [(e.path, e.lines) for e in scan.events] == [("a/mod.py", 1)]
+    assert next(iter(scan.ai_commits.values())).files == ["a/mod.py"]
+
+
+def test_file_names_that_git_quotes_are_traced(empty):
+    repo = empty
+    name = 'say "hi".py'
+    write(repo, name, "one = 1\ntwo = 2\n")
+    do_commit(repo, "feat: greeting" + CLAUDE, T0 + 100)
+    write(repo, name, "one = 11\ntwo = 2\n")
+    do_commit(repo, "fix: one", T0 + 200)
+    assert [(e.path, e.origin_path, e.lines) for e in mine.scan(repo).events] == [(name, name, 1)]
+
+
+def test_file_history_counts_fix_commits_not_cases(empty):
+    """One fix that rewrites lines of two agent commits is two cases, and one later commit."""
+    repo = empty
+    write(repo, "f.py", "one = 1\n")
+    do_commit(repo, "feat: one" + CLAUDE, T0 + 100)
+    write(repo, "f.py", "one = 1\ntwo = 2\n")
+    do_commit(repo, "feat: two" + CODEX, T0 + 200)
+    write(repo, "f.py", "one = 11\ntwo = 22\n")
+    do_commit(repo, "fix: both values", T0 + 300)
+    scan = mine.scan(repo)
+    assert len(cases.build(scan)) == 2
+    idx = context.build_index(repo, scan)
+    assert idx["files"]["f.py"]["fixes"] == 1 and idx["files"]["f.py"]["lines"] == 2
+    assert "1 later commit that read as fixes" in context.file_brief(repo, "f.py", idx, None)
+    assert "f.py (1x)" in context.session_brief(repo, idx, None)
+    assert stats.build(scan).fragile == [("f.py", 2, 1)]  # the report counted it this way already
+
+
+def test_lessons_command_reads_lessons_json(story, capsys):
+    """lessons.json is the source: an edit to it shows at once, and LESSONS.md may be missing."""
+    from wakeline import cli
+    repo, *_ = story
+    fake_lessons(repo, mine.scan(repo))
+    source = learn.lessons_path(repo)
+    source.write_text(source.read_text().replace("Keep commits small.", "Split unrelated changes."))
+    (repo / ".wakeline" / "LESSONS.md").unlink()
+    assert cli.main(["lessons", "--repo", str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert "Split unrelated changes." in out and "Keep commits small." not in out
+
+
+def test_lessons_path_is_relative_to_the_current_directory(story, monkeypatch, capsys):
+    from wakeline import cli
+    repo, *_ = story
+    monkeypatch.chdir(repo / "app")
+    for arg in ("jobs.py", "../app/jobs.py"):
+        cli.main(["lessons", arg])
+        assert "app/jobs.py has a history" in capsys.readouterr().out
+
+
+def test_learn_failures_are_messages_not_tracebacks(story, monkeypatch, tmp_path):
+    import shutil
+
+    from wakeline import cli
+    repo, *_ = story
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(tools))  # git, and neither claude nor codex
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    for engine, message in (("auto", "No model to write lessons with"),
+                            ("claude-code", "`claude` is not on PATH"), ("codex", "`codex` is not on PATH")):
+        with pytest.raises(SystemExit, match=f"wakeline: {message}"):
+            cli.main(["learn", "--engine", engine, "--repo", str(repo)])
+    assert not learn.lessons_path(repo).exists()
+
+
+def test_dry_run_prints_the_instructions_too(story, capsys):
+    from wakeline import cli
+    repo, *_ = story
+    assert cli.main(["learn", "--dry-run", "--repo", str(repo)]) == 0
+    out, err = capsys.readouterr()
+    assert out.startswith(learn.SYSTEM) and "### case " in out
+    assert f"{len(out) - 1} characters would be sent" in err
+
+
+def test_mcp_outside_a_repository_is_a_message(tmp_path):
+    from wakeline import cli
+    with pytest.raises(SystemExit, match="is not inside a git repository"):
+        cli.main(["mcp", "--repo", str(tmp_path)])
+
+
+def test_survey_names_the_current_directory(story, monkeypatch, capsys):
+    from wakeline import cli
+    repo, *_ = story
+    monkeypatch.chdir(repo)
+    cli.main(["survey", "."])
+    assert f"\n{repo.name:28} " in capsys.readouterr().out
+
+
+def test_session_state_follows_wakeline_cache(story, monkeypatch, tmp_path):
+    repo, *_ = story
+    context.build_index(repo, mine.scan(repo))
+    payload = {"cwd": str(repo), "session_id": "s1", "tool_input": {"file_path": str(repo / "app/jobs.py")}}
+    assert run_hook("pre-edit", payload, monkeypatch)
+    assert (tmp_path / "cache" / "sessions" / "s1.json").exists()
+    assert not (tmp_path / "xdg").exists()
+
+
+def test_uninstall_leaves_no_empty_mcp_json(tmp_path):
+    install.install(tmp_path, agents=["claude"], mcp=True)
+    assert (tmp_path / ".mcp.json").exists()
+    install.uninstall(tmp_path)
+    assert not (tmp_path / ".mcp.json").exists() and not (tmp_path / ".claude" / "settings.local.json").exists()
+
+
+def test_install_and_uninstall_keep_windows_line_endings(tmp_path):
+    agents = tmp_path / "AGENTS.md"
+    config = install.codex_config(tmp_path)
+    config.parent.mkdir()
+    before = {agents: b"# Rules\r\n\r\nUse tabs.\r\n", config: b'# Team settings\r\nmodel = "x"\r\n'}
+    for path, data in before.items():
+        path.write_bytes(data)
+    install.install(tmp_path, agents=["codex"], mcp=True)
+    for path, marker in ((agents, b"wakeline:begin"), (config, b"[mcp_servers.wakeline]")):
+        data = path.read_bytes()
+        assert marker in data and data.count(b"\n") == data.count(b"\r\n")
+    install.install(tmp_path, agents=["codex"], mcp=True)  # refreshing the block keeps them too
+    assert agents.read_bytes().count(b"\n") == agents.read_bytes().count(b"\r\n")
+    install.uninstall(tmp_path)
+    assert {path: path.read_bytes() for path in before} == before
+
+
+def test_picture_script_runs_on_every_supported_python():
+    script = Path(__file__).resolve().parent.parent / "scripts" / "terminal_svg.py"
+    compile(script.read_text(encoding="utf-8"), str(script), "exec")

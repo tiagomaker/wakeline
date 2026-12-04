@@ -24,7 +24,9 @@ def index_path(repo: Path) -> Path:
 
 def build_index(repo: Path, scan: Scan) -> dict:
     """Per-file history of corrections, plus the headline numbers."""
-    files: dict[str, dict] = defaultdict(lambda: {"cases": 0, "lines": 0, "recent": []})
+    files: dict[str, dict] = defaultdict(lambda: {"fixes": 0, "lines": 0, "recent": []})
+    # One fix can rewrite lines of several agent commits in a file: that is several cases, one fix.
+    fixes: dict[str, set[str]] = defaultdict(set)
     # Cases the model read and judged ordinary evolution are not shown to agents as corrections.
     book = learn.load(repo)
     noise = set(book.noise_cases) if book else set()
@@ -33,7 +35,8 @@ def build_index(repo: Path, scan: Scan) -> dict:
             continue
         for p in c.paths:
             f = files[p]
-            f["cases"] += 1
+            fixes[p].add(c.later)
+            f["fixes"] = len(fixes[p])
             f["lines"] += c.path_lines.get(p, 0)
             f["recent"].append({
                 "agent_commit": c.origin_subject[:100],
@@ -113,10 +116,10 @@ def session_brief(repo: Path, idx: dict | None, book: learn.LessonBook | None) -
         rest = len(book.lessons) - MAX_SESSION_LESSONS
         if rest > 0:
             lines.append(f"- ... {rest} more in .wakeline/LESSONS.md")
-    hot = sorted((idx or {}).get("files", {}).items(), key=lambda kv: (-kv[1]["cases"], -kv[1]["lines"]))[:5]
+    hot = sorted((idx or {}).get("files", {}).items(), key=lambda kv: (-kv[1]["fixes"], -kv[1]["lines"]))[:5]
     if hot:
         lines.append("Files where fix commits changed agent code most often: "
-                     + ", ".join(f"{p} ({v['cases']}x)" for p, v in hot)
+                     + ", ".join(f"{p} ({v['fixes']}x)" for p, v in hot)
                      + ". You will get their history before editing them.")
     return "\n".join(lines)
 
@@ -128,7 +131,7 @@ def file_brief(repo: Path, rel: str, idx: dict | None, book: learn.LessonBook | 
         out.append(f"- lesson ({l.severity}): {l.rule} Why: {l.why}")
     f = (idx or {}).get("files", {}).get(rel)
     if f:
-        out.append(f"- {_n(f['cases'], 'later commit')} that read as fixes changed agent-written lines here "
+        out.append(f"- {_n(f['fixes'], 'later commit')} that read as fixes changed agent-written lines here "
                    f"({_n(f['lines'], 'line')}). Judge from the subjects whether they concern your change:")
         for r in f["recent"]:
             who = "an agent's commit" if r["by"] == "agent" else "a commit with no agent marker"

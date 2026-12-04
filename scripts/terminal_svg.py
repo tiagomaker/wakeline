@@ -74,8 +74,9 @@ def render(text: str, out: Path, title: str) -> None:
             else:
                 spans.append(("", rest))
                 rest = ""
+        bold = ' font-weight="700"'
         tspans = "".join(
-            f'<tspan fill="{COLORS.get(t, "#e2e8f0")}"{" font-weight=\"700\"" if t == "b" else ""}>{escape(s)}</tspan>'
+            f'<tspan fill="{COLORS.get(t, "#e2e8f0")}"{bold if t == "b" else ""}>{escape(s)}</tspan>'
             for t, s in spans
         )
         body.append(f'<text x="{pad}" y="{y}" xml:space="preserve">{tspans}</text>')

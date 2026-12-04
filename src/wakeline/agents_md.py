@@ -53,6 +53,12 @@ def _span(text: str) -> tuple[int, int] | None:
     return start, end + len(END)
 
 
+def _read(p: Path) -> tuple[str, str]:
+    """The text as it is on disk and its line ending, so a file with Windows line endings keeps them."""
+    text = p.read_bytes().decode("utf-8") if p.exists() else ""
+    return text, "\r\n" if "\r\n" in text else "\n"
+
+
 def has_block(repo: Path) -> bool:
     p = path(repo)
     if not p.exists():
@@ -63,28 +69,28 @@ def has_block(repo: Path) -> bool:
 
 def write(repo: Path, book: learn.LessonBook | None) -> None:
     p = path(repo)
-    text = p.read_text(encoding="utf-8") if p.exists() else ""
-    new = block(book)
+    text, nl = _read(p)
+    new = block(book).replace("\n", nl)
     span = _span(text)
     if span:
         text = text[:span[0]] + new + text[span[1]:]
     else:
-        text = (text.rstrip() + "\n\n" if text.strip() else "") + new + "\n"
-    p.write_text(text, encoding="utf-8")
+        text = (text.rstrip() + nl * 2 if text.strip() else "") + new + nl
+    p.write_text(text, encoding="utf-8", newline="")
 
 
 def remove(repo: Path) -> bool:
     p = path(repo)
     if not has_block(repo):
         return False
-    text = p.read_text(encoding="utf-8")
+    text, nl = _read(p)
     span = _span(text)
     if not span:
         return False
     start, end = span
-    rest = (text[:start].rstrip() + "\n" + text[end:].lstrip("\n")).strip()
+    rest = (text[:start].rstrip() + nl + text[end:].lstrip("\r\n")).strip()
     if rest:
-        p.write_text(rest + "\n", encoding="utf-8")
+        p.write_text(rest + nl, encoding="utf-8", newline="")
     else:
         p.unlink()
     return True

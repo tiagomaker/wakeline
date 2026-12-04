@@ -117,7 +117,7 @@ The answer is constrained by a JSON schema. The API engine passes it as `output_
 | Channel | Agent | Content |
 | --- | --- | --- |
 | `SessionStart` hook | Claude Code, Codex | Survival numbers, up to 8 lessons, the 5 most-corrected files |
-| `PreToolUse` hook | Claude Code (`Read`, `Edit`, `Write`, ...), Codex (`Bash`, `apply_patch`) | Lessons scoped to the file, plus its last 3 corrections |
+| `PreToolUse` hook | Claude Code (`Read`, `Edit`, `Write`, ...), Codex (`Bash`, `apply_patch`) | Lessons scoped to the file, plus its 3 corrections with the most weight |
 | `AGENTS.md` block | Codex and any agent that reads it | Up to 10 lessons |
 | MCP server | Both | `wakeline_lessons`, `wakeline_cases`, `wakeline_stats` |
 
@@ -129,7 +129,7 @@ Hooks never raise. Any error goes to standard error and the agent carries on. Se
 
 **`~/.cache/wakeline/repos/<name>-<hash>/scan.json`**: the schema version, the scanned `head`, the processed commits, the paths holding agent lines, the agent commits (agent, model, time, subject, lines added, files), the skipped bulk commits, and the events.
 
-**`index.json`** (one per checkout): the headline numbers and, for each file, the number of fix and revert cases, the agent lines they changed in that file and the three cases with the most weight. Cases the model read and judged ordinary evolution (`noise_cases`) are left out.
+**`index.json`** (one per checkout): the headline numbers and, for each file, the number of fix and revert commits that changed agent lines in it, the agent lines they changed in that file and the three cases with the most weight. Cases the model read and judged ordinary evolution (`noise_cases`) are left out.
 
 The scan also keeps, for each agent commit, the measured line ranges per file, and for each event the agent commit's file name and line numbers (`origin_path`, `origin_lines`). Each event also records how many lines the later commit removed in all (`later_removed`), for the focus. `tips` lists the heads scanned so far. `head_time` is the time of `HEAD`: the two-week rates count only agent commits at least 14 days older, so that every line counted had the full window to be fixed.
 

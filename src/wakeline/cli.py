@@ -60,9 +60,13 @@ def cmd_learn(args) -> int:
     from . import context, learn, mine
     repo = _repo(args)
     scan = mine.scan(repo, progress=_progress)
-    book, text, usage, notes = learn.learn(repo, scan, max_cases=args.max_cases, model=args.model,
-                                           dry_run=args.dry_run, engine=args.engine)
+    try:
+        book, text, usage, notes = learn.learn(repo, scan, max_cases=args.max_cases, model=args.model,
+                                               dry_run=args.dry_run, engine=args.engine)
+    except RuntimeError as exc:  # no engine to ask, or the engine failed: the message says which
+        sys.exit(f"wakeline: {exc}")
     if args.dry_run:
+        text = learn.SYSTEM + "\n\n" + text  # the instructions are sent too
         print(text)
         print(f"\n(dry run: {len(text)} characters would be sent)", file=sys.stderr)
         return 0
@@ -102,13 +106,16 @@ def cmd_lessons(args) -> int:
     book = learn.load(repo)
     if args.path:
         scan = mine.scan(repo)
-        rel = gitio.repo_path(repo, args.path)
+        path = Path(args.path)
+        if not path.is_absolute() and repo.resolve() in (Path.cwd(), *Path.cwd().parents):
+            path = Path.cwd() / path  # typed inside the repository: relative to the current directory
+        rel = gitio.repo_path(repo, str(path))
         print(context.file_brief(repo, rel, context.build_index(repo, scan), book) or f"Nothing recorded for {rel}.")
         return 0
     if not book:
         print("No lessons yet: run `wakeline learn`.")
         return 0
-    print((repo / ".wakeline" / "LESSONS.md").read_text(encoding="utf-8"))
+    print(learn.markdown(book))  # from lessons.json: LESSONS.md may be older than an edit to it
     return 0
 
 
@@ -153,11 +160,12 @@ def cmd_survey(args) -> int:
             s = mine.scan(p)
         except GitError:
             continue
+        name = p.resolve().name  # `.` has no name of its own
         if s.shallow_boundaries:
-            print(f"{p.name}: shallow history, counts exclude the boundary commits.", file=sys.stderr)
+            print(f"{name}: shallow history, counts exclude the boundary commits.", file=sys.stderr)
         b = stats.build(s).overall
         if b.commits:
-            rows.append((p.name, b))
+            rows.append((name, b))
     rows.sort(key=lambda r: -r[1].lines)
     print(f"{'repository':28} {'commits':>7} {'lines':>8} {'fixed':>7} {'settled':>8} {'<14d':>7} {'rework':>7}")
     total = stats.Bucket()
@@ -218,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=lambda a: __import__("wakeline.hooks", fromlist=["run"]).run(a.name))
     p = sub.add_parser("mcp", help="run the MCP server on stdio")
     p.add_argument("--repo", default=".")
-    p.set_defaults(fn=lambda a: __import__("wakeline.mcp", fromlist=["serve"]).serve(Path(a.repo)))
+    p.set_defaults(fn=lambda a: __import__("wakeline.mcp", fromlist=["serve"]).serve(_repo(a)))
 
     args = ap.parse_args(argv)
     try:

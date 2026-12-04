@@ -105,19 +105,26 @@ class FileDiff:
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
+def _unquote(raw: str) -> str:
+    """A path as git prints it, without its quotes. core.quotepath=off leaves UTF-8 alone; a name
+    with a quote, a backslash or a control character still comes quoted and escaped."""
+    if len(raw) > 1 and raw.startswith('"') and raw.endswith('"'):
+        return raw[1:-1].encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8", "replace")
+    return raw
+
+
 def _diff_path(raw: str, prefix: str) -> str | None:
     raw = raw.rstrip("\t")
     if raw == "/dev/null":
         return None
-    if raw.startswith('"') and raw.endswith('"'):
-        # core.quotepath=off leaves UTF-8 alone; only control characters stay escaped.
-        raw = raw[1:-1].encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8", "replace")
+    raw = _unquote(raw)
     return raw[len(prefix):] if raw.startswith(prefix) else raw
 
 
 def commit_diff(repo: Path, sha: str, parent: str | None = None) -> list[FileDiff]:
     """Zero-context diff of a commit against its first parent, ignoring whitespace."""
-    opts = ["--no-color", "--no-ext-diff", "-U0", "-w", "-M"]
+    # The prefixes are spelled out: with diff.noprefix set, a top-level directory `a/` would be cut off.
+    opts = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "-w", "-M"]
     if parent:
         out = git(repo, "diff", *opts, parent, sha)
     else:
@@ -165,7 +172,7 @@ def touched_files(repo: Path, rev_args: list[str]) -> dict[str, list[tuple[str |
         if line.startswith("@"):
             cur = result.setdefault(line[1:].strip(), [])
         elif line and cur is not None:
-            parts = line.split("\t")
+            parts = [_unquote(part) for part in line.split("\t")]
             st = parts[0]
             if st.startswith(("R", "C")) and len(parts) >= 3:
                 cur.append((parts[1] if st[0] == "R" else None, parts[2]))
@@ -192,24 +199,21 @@ def blame_lines(repo: Path, rev: str, path: str, ranges: list[tuple[int, int]]) 
     args += [rev, "--", path]
     out = git(repo, *args, check=False)
     result: dict[int, tuple[str, str, int]] = {}
-    # Porcelain names the file after the first line of each group; the group's other lines follow it.
-    pending: list[tuple[int, str, int]] = []
-    name = path
+    # Porcelain names a commit's file after the first line of a group, and only the first time the
+    # commit appears: its later groups come without a name and take the one remembered for it.
+    names: dict[str, str] = {}
+    first = 0  # the final line number that opened the current group
     for line in out.split("\n"):
         m = _BLAME_HEADER.match(line)
         if m:
-            entry = (int(m.group(3)), m.group(1), int(m.group(2)))
-            if m.group(4) is not None or pending:
-                pending.append(entry)
-            else:
-                result[entry[0]] = (entry[1], name, entry[2])
-        elif line.startswith("filename "):
-            name = line[9:]
-            for final, sha, orig in pending:
-                result[final] = (sha, name, orig)
-            pending = []
-    for final, sha, orig in pending:
-        result[final] = (sha, name, orig)
+            sha, final = m.group(1), int(m.group(3))
+            if m.group(4) is not None:
+                first = final
+            result[final] = (sha, names.get(sha, path), int(m.group(2)))
+        elif line.startswith("filename ") and first in result:
+            sha, _, orig = result[first]
+            names[sha] = _unquote(line[9:])
+            result[first] = (sha, names[sha], orig)
     return result
 
 
