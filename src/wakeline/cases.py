@@ -23,11 +23,12 @@ class Case:
     origin_subject: str
     later_subject: str
     kind: str
-    by_human: bool
+    by_human: bool  # the later commit has no agent marker: most likely, but not surely, a person
     delay_days: float
     lines: int
     paths: list[str]
     hunks: list[tuple[str, list[str], list[str]]] = field(default_factory=list)  # path, removed, added
+    path_lines: dict[str, int] = field(default_factory=dict)  # the agent's lines changed, per file
 
     @property
     def weight(self) -> float:
@@ -65,8 +66,16 @@ def build(scan: Scan, max_change_days: float = 3, max_tweak_days: float = 30) ->
         if kind == TWEAK and days > max_tweak_days:
             continue
         hunks = [(e.path, e.removed, e.added) for e in evs if e.path != "*" and _substantive(e.removed)]
-        if not hunks and not any(e.explicit_revert for e in evs):
+        reverted = any(e.explicit_revert for e in evs)
+        if not hunks and not reverted:
             continue
+        path_lines: dict[str, int] = defaultdict(int)
+        if reverted:
+            for path, rs in o.ranges.items():
+                path_lines[path] = sum(count for _, count in rs)
+        else:
+            for e in evs:
+                path_lines[e.path] += e.lines
         cases.append(Case(
             id=f"{origin[:7]}-{later[:7]}",
             origin=origin, later=later, agent=o.agent, model=o.model,
@@ -76,17 +85,18 @@ def build(scan: Scan, max_change_days: float = 3, max_tweak_days: float = 30) ->
             lines=sum(e.lines for e in evs if not e.explicit_revert) or max(e.lines for e in evs),
             paths=sorted({e.path for e in evs if e.path != "*"}) or o.files,
             hunks=hunks,
+            path_lines=dict(path_lines),
         ))
     cases.sort(key=lambda c: -c.weight)
     return cases
 
 
 def render(c: Case, max_hunks: int = 6) -> str:
-    who = "a human" if c.by_human else "an agent"
+    who = "a commit with no agent marker" if c.by_human else "an agent's commit"
     head = (
         f"### case {c.id}\n"
         f"agent commit ({c.agent}{', ' + c.model if c.model else ''}): {c.origin_subject}\n"
-        f"changed {c.delay_days:g} days later by {who} in a {c.kind} commit: {c.later_subject}\n"
+        f"changed {c.delay_days:g} days later in {who}, classified {c.kind}: {c.later_subject}\n"
         f"files: {', '.join(c.paths[:8])}{' ...' if len(c.paths) > 8 else ''}\n"
     )
     body = []
@@ -94,6 +104,8 @@ def render(c: Case, max_hunks: int = 6) -> str:
         body.append(f"--- {path}")
         body.extend("- " + ln for ln in removed)
         body.extend("+ " + ln for ln in added)
+        if not added:
+            body.append("  (nothing added in this block)")
     if len(c.hunks) > max_hunks:
         body.append(f"... {len(c.hunks) - max_hunks} more hunks")
     return head + ("```diff\n" + "\n".join(body) + "\n```\n" if body else "(whole commit reverted)\n")

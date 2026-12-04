@@ -12,13 +12,13 @@ from pathlib import Path
 REPORT = """\
 $ wakeline report
 [b]wakeline · acme-shop[/b]
-1,284 commits, 212 by AI agents (31,960 lines they added).
+1,284 commits, 212 with an AI agent marker (31,960 lines added in them).
 
 [b]Survival of agent-written lines[/b]
-                       commits    lines     fixed  fixed<14d  rework<14d  median
-  all agents               212    31960      [y]4.1%[/y]       3.0%        9.6%    0.6d
-  claude                   171    27410      3.6%       2.7%        8.8%    0.5d
-  codex                     41     4550      [r]7.3%[/r]       5.1%       14.2%    1.1d
+                       commits    lines     fixed  settled  fixed<14d  rework<14d  median
+  all agents               212    31960      [y]4.1%[/y]    28420       3.0%        9.6%    0.6d
+  claude                   171    27410      3.6%    24300       2.7%        8.8%    0.5d
+  codex                     41     4550      [r]7.3%[/r]     4120       5.1%       14.2%    1.1d
 
 [b]Files where agent code was corrected most[/b]
    11x    164 lines  app/Billing/InvoiceService.php
@@ -40,11 +40,12 @@ BRIEF = """\
 see what happened to earlier agent changes to it:
 - lesson (high): Re-read the ticket inside the job and skip it when
   reopened_at is newer than the last reply; never close from a cached list.
-  Why: the agent's job closed tickets customers had reopened; a human
+  Why: the agent's job closed tickets customers had reopened; a person
   added the check 2 h later.
 - agent code in this file was corrected 8 times (97 lines). Recent:
-  - "feat: auto-close tickets after 48h without reply" was fixed
-    2 h later by a human: "fix: skip tickets a customer reopened"
+  - "feat: auto-close tickets after 48h without reply" was fixed 2 h later
+    by a commit with no agent marker: "fix: skip tickets a customer reopened"
+    (case a73f0d5-9c1e2b4)
 """
 
 COLORS = {"b": "#f8fafc", "y": "#fbbf24", "r": "#f87171", "g": "#5eead4", "d": "#94a3b8"}

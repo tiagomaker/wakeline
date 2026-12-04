@@ -1,17 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="692" height="508" viewBox="0 0 692 508" role="img" aria-label="wakeline report (made-up data)">
-  <rect width="692" height="508" rx="12" fill="#0b1220"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="762" height="508" viewBox="0 0 762 508" role="img" aria-label="wakeline report (made-up data)">
+  <rect width="762" height="508" rx="12" fill="#0b1220"/>
   <circle cx="22" cy="20" r="6" fill="#f87171"/><circle cx="42" cy="20" r="6" fill="#fbbf24"/><circle cx="62" cy="20" r="6" fill="#34d399"/>
-  <text x="346.0" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="12" fill="#64748b">wakeline report (made-up data)</text>
+  <text x="381.0" y="24" text-anchor="middle" font-family="Inter, Segoe UI, sans-serif" font-size="12" fill="#64748b">wakeline report (made-up data)</text>
   <g font-family="JetBrains Mono, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" fill="#e2e8f0">
     <text x="22" y="60" xml:space="preserve"><tspan fill="#e2e8f0">$ wakeline report</tspan></text>
 <text x="22" y="80" xml:space="preserve"><tspan fill="#f8fafc" font-weight="700">wakeline · acme-shop</tspan></text>
-<text x="22" y="100" xml:space="preserve"><tspan fill="#e2e8f0">1,284 commits, 212 by AI agents (31,960 lines they added).</tspan></text>
+<text x="22" y="100" xml:space="preserve"><tspan fill="#e2e8f0">1,284 commits, 212 with an AI agent marker (31,960 lines added in them).</tspan></text>
 <text x="22" y="120" xml:space="preserve"></text>
 <text x="22" y="140" xml:space="preserve"><tspan fill="#f8fafc" font-weight="700">Survival of agent-written lines</tspan></text>
-<text x="22" y="160" xml:space="preserve"><tspan fill="#e2e8f0">                       commits    lines     fixed  fixed&lt;14d  rework&lt;14d  median</tspan></text>
-<text x="22" y="180" xml:space="preserve"><tspan fill="#e2e8f0">  all agents               212    31960      </tspan><tspan fill="#fbbf24">4.1%</tspan><tspan fill="#e2e8f0">       3.0%        9.6%    0.6d</tspan></text>
-<text x="22" y="200" xml:space="preserve"><tspan fill="#e2e8f0">  claude                   171    27410      3.6%       2.7%        8.8%    0.5d</tspan></text>
-<text x="22" y="220" xml:space="preserve"><tspan fill="#e2e8f0">  codex                     41     4550      </tspan><tspan fill="#f87171">7.3%</tspan><tspan fill="#e2e8f0">       5.1%       14.2%    1.1d</tspan></text>
+<text x="22" y="160" xml:space="preserve"><tspan fill="#e2e8f0">                       commits    lines     fixed  settled  fixed&lt;14d  rework&lt;14d  median</tspan></text>
+<text x="22" y="180" xml:space="preserve"><tspan fill="#e2e8f0">  all agents               212    31960      </tspan><tspan fill="#fbbf24">4.1%</tspan><tspan fill="#e2e8f0">    28420       3.0%        9.6%    0.6d</tspan></text>
+<text x="22" y="200" xml:space="preserve"><tspan fill="#e2e8f0">  claude                   171    27410      3.6%    24300       2.7%        8.8%    0.5d</tspan></text>
+<text x="22" y="220" xml:space="preserve"><tspan fill="#e2e8f0">  codex                     41     4550      </tspan><tspan fill="#f87171">7.3%</tspan><tspan fill="#e2e8f0">     4120       5.1%       14.2%    1.1d</tspan></text>
 <text x="22" y="240" xml:space="preserve"></text>
 <text x="22" y="260" xml:space="preserve"><tspan fill="#f8fafc" font-weight="700">Files where agent code was corrected most</tspan></text>
 <text x="22" y="280" xml:space="preserve"><tspan fill="#e2e8f0">   11x    164 lines  app/Billing/InvoiceService.php</tspan></text>

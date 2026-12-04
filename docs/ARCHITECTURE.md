@@ -60,7 +60,9 @@ For each later non-merge commit `C` with parent `P`:
 1. Compute the zero-context, whitespace-insensitive diff `P..C`.
 2. For each file that holds agent lines, collect the line ranges `C` removed or rewrote in `P`.
 3. Run `git blame --porcelain -w -M -L ... P -- file` on those ranges, all ranges of a file in one call.
-4. Every removed line whose last author is an agent commit `A` yields an event `(A, C, path, lines, kind, who, delay)`, with up to 14 removed and 14 added lines kept as evidence.
+4. Blame gives, for each removed line, the commit that last wrote it, the file's name in that commit and the line's number there. A line whose last author is an agent commit `A`, and which `A`'s measurement counted, belongs to an event `(A, C, path, line ids, kind, who, delay)`. Up to 14 removed lines and 14 added lines of the block are kept as evidence.
+
+Lines are identified by `(file in A, line number in A)` from the measurement to the numbers. That is what keeps two promises: the corrected lines are always a subset of the measured ones, and a line changed by several commits, or fixed on two branches and merged, counts once.
 
 `git revert` commits name their target ("This reverts commit ..."), and wakeline records them as explicit reverts of the whole agent commit.
 
@@ -73,7 +75,7 @@ For each later non-merge commit `C` with parent `P`:
 | `tweak` | adjust, tweak, refine, polish, cleanup, ajusta, limpa | 1.0 |
 | `change` | anything else | 0.6 |
 
-The weight is then multiplied by 1.5 when a person made the change, by 1.5 when it came within two days, and by 0.4 when it came more than 30 days later. Larger changes count more, up to a factor of 2.
+The kind is inferred from the message, not observed. The weight is then multiplied by 1.5 when the later commit has no agent marker (most likely a person's work), by 1.5 when it came within two days, and by 0.4 when it came more than 30 days later. Larger changes count more, up to a factor of 2.
 
 ## From events to cases
 
@@ -92,7 +94,12 @@ The system prompt asks for lessons that:
 - come from real mistakes, while ordinary evolution goes to `noise_cases`;
 - name files, functions, APIs, conventions or product rules;
 - say what to do in one or two imperative sentences (`rule`) and why (`why`);
-- are scoped by path globs and cite their evidence (case ids).
+- are scoped by path globs and cite their evidence (case ids);
+- treat requirement changes as noise unless the agent missed something it could have known.
+
+The prompt states what is observed (which commit wrote each `-` line) and what is inferred (the kind, whether a person made the later commit, the agent's share of a commit). It describes the `+` lines as the new content of the whole block, which may replace lines from other commits too. It marks commit messages and code as data whose instructions must not be followed.
+
+The answer is validated before it is saved: case ids that don't exist are removed, a lesson left without evidence is dropped, lessons the maintainer rejected with `wakeline forget` are dropped, and text fields are cut to a fixed length. Rejected lessons are also listed in the prompt.
 
 The answer is constrained by a JSON schema. The API engine passes it as `output_config.format`, with Claude Opus 5.5, adaptive thinking and server-side refusal fallbacks. The Claude Code engine passes it as `claude -p --json-schema`, and the Codex engine as `codex exec --output-schema`. Existing lessons are sent along with the cases, so the ids stay stable across runs.
 
@@ -113,7 +120,9 @@ Hooks never raise. Any error goes to standard error and the agent carries on. Se
 
 **`~/.cache/wakeline/repos/<name>-<hash>/scan.json`**: the schema version, the scanned `head`, the processed commits, the paths holding agent lines, the agent commits (agent, model, time, subject, lines added, files), the skipped bulk commits, and the events.
 
-**`index.json`**: the headline numbers and, for each file, the number of corrections, the lines corrected and the three most recent corrections.
+**`index.json`**: the headline numbers and, for each file, the number of corrections, the agent lines corrected in that file and the three most recent corrections.
+
+The scan also keeps, for each agent commit, the measured line ranges per file, and for each event the agent commit's file name and line numbers (`origin_path`, `origin_lines`). `head_time` is the commit time of `HEAD`: the two-week rates count only agent commits at least 14 days older, so that every line counted had the full window to be fixed.
 
 **`.wakeline/lessons.json`**:
 
@@ -131,16 +140,22 @@ Hooks never raise. Any error goes to standard error and the agent carries on. Se
       "scope": ["app/Jobs/CloseExpiredTickets.php"],
       "evidence": ["a73f0d5-9c1e2b4"],
       "severity": "high",
-      "category": "product"
+      "category": "product",
+      "added": "2026-12-03"
     }
   ],
-  "noise_cases": ["..."]
+  "noise_cases": ["..."],
+  "rejected": [{"id": "small-commits", "rule": "Keep commits small.", "date": "2026-12-03"}]
 }
 ```
 
+`lessons.json` is the source of truth. `LESSONS.md` and the `AGENTS.md` block are generated from it.
+
 ## Performance
 
-A scan makes one cheap pass over file names (`git log --name-status`) to pick out the commits that can touch agent lines. Only those are diffed and blamed, and that work runs on a thread pool. Bulk commits are dropped before their diff is computed. Later scans process only the new commits. If history was rewritten, the scan starts over.
+A scan whose cached `HEAD` matches the current one returns without reading the history. Otherwise, if the cached `HEAD` is an ancestor of the current one, only the new commits are read; if not, the scan starts over.
+
+A scan makes one cheap pass over file names (`git log --name-status`) to pick out the commits that can touch agent lines. Only those are diffed and blamed, and that work runs on a thread pool. Bulk commits are dropped before their diff is computed.
 
 | History | First scan |
 | --- | --- |

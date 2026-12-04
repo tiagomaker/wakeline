@@ -48,6 +48,8 @@ def cmd_cases(args) -> int:
         found = [c for c in found if c.kind in ("fix", "revert")]
     if args.path:
         found = [c for c in found if any(p.startswith(args.path) for p in c.paths)]
+    if args.case:
+        found = [c for c in found if c.id.startswith(args.case)]
     print(f"{len(found)} cases\n")
     for c in found[: args.limit]:
         print(cases.render(c))
@@ -58,8 +60,8 @@ def cmd_learn(args) -> int:
     from . import context, learn, mine
     repo = _repo(args)
     scan = mine.scan(repo, progress=_progress)
-    book, text, usage = learn.learn(repo, scan, max_cases=args.max_cases, model=args.model,
-                                    dry_run=args.dry_run, engine=args.engine)
+    book, text, usage, notes = learn.learn(repo, scan, max_cases=args.max_cases, model=args.model,
+                                           dry_run=args.dry_run, engine=args.engine)
     if args.dry_run:
         print(text)
         print(f"\n(dry run: {len(text)} characters would be sent)", file=sys.stderr)
@@ -72,7 +74,25 @@ def cmd_learn(args) -> int:
           f"({len(book.noise_cases)} judged ordinary evolution) -> .wakeline/LESSONS.md")
     print(usage)
     for l in book.ranked():
-        print(f"  [{l.severity:6}] {l.title}")
+        print(f"  [{l.severity:6}] {l.title}  ({l.id})")
+    for n in notes:
+        print(f"  note: {n}")
+    print("Review them in .wakeline/LESSONS.md; drop one for good with `wakeline forget <id>`.")
+    return 0
+
+
+def cmd_forget(args) -> int:
+    from . import learn
+    repo = _repo(args)
+    lesson, notes = learn.forget(repo, args.id)
+    if not lesson:
+        book = learn.load(repo)
+        ids = ", ".join(l.id for l in book.lessons) if book and book.lessons else "none"
+        print(f"No lesson with id {args.id!r}. Lessons: {ids}", file=sys.stderr)
+        return 1
+    print(f"Forgot \"{lesson.title}\". `wakeline learn` will not write it again.")
+    for n in notes:
+        print(f"note: {n}")
     return 0
 
 
@@ -123,6 +143,7 @@ def cmd_uninstall(args) -> int:
 def cmd_survey(args) -> int:
     from . import mine, stats
     from .gitio import GitError
+    from .report import pct
     rows = []
     for d in args.dirs:
         p = Path(d).expanduser()
@@ -136,13 +157,16 @@ def cmd_survey(args) -> int:
         if b.commits:
             rows.append((p.name, b))
     rows.sort(key=lambda r: -r[1].lines)
-    print(f"{'repository':28} {'commits':>7} {'lines':>8} {'fixed':>7} {'<14d':>7} {'rework':>7}")
+    print(f"{'repository':28} {'commits':>7} {'lines':>8} {'fixed':>7} {'settled':>8} {'<14d':>7} {'rework':>7}")
     total = stats.Bucket()
+
+    def line(name, b):
+        print(f"{name[:28]:28} {b.commits:7} {b.lines:8} {pct(b.corrected_pct, 7)} {b.settled_lines:8} "
+              f"{pct(b.early_pct, 7)} {pct(b.rewritten_pct, 7)}")
     for name, b in rows:
-        print(f"{name[:28]:28} {b.commits:7} {b.lines:8} {b.corrected_pct:6.1f}% {b.early_pct:6.1f}% {b.rewritten_pct:6.1f}%")
-        for k in ("commits", "lines", "corrected", "early", "rewritten"):
-            setattr(total, k, getattr(total, k) + getattr(b, k))
-    print(f"{'all':28} {total.commits:7} {total.lines:8} {total.corrected_pct:6.1f}% {total.early_pct:6.1f}% {total.rewritten_pct:6.1f}%")
+        line(name, b)
+        total.merge(b)
+    line("all", total)
     return 0
 
 
@@ -163,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     p = add("cases", cmd_cases, "show the evidence: agent lines that later commits rewrote")
     p.add_argument("--fixes", action="store_true", help="only fixes and reverts")
     p.add_argument("--path", help="only cases touching this path prefix")
+    p.add_argument("--case", help="only the case with this id, as cited in a lesson's evidence")
     p.add_argument("--limit", type=int, default=20)
     p = add("learn", cmd_learn, "ask Claude to turn the cases into lessons")
     p.add_argument("--max-cases", type=int, default=150)
@@ -173,6 +198,8 @@ def main(argv: list[str] | None = None) -> int:
                         "(ant auth login or ANTHROPIC_API_KEY). auto picks api, then claude-code, then codex")
     p = add("lessons", cmd_lessons, "print the lessons, or what applies to one file")
     p.add_argument("path", nargs="?")
+    p = add("forget", cmd_forget, "remove a lesson and keep `learn` from writing it again")
+    p.add_argument("id", help="the lesson's id, as shown in LESSONS.md")
     add("brief", cmd_brief, "print what Claude Code sees at session start")
     p = add("install", cmd_install, "wire wakeline into Claude Code and/or Codex for this repository")
     p.add_argument("--agent", choices=["auto", "claude", "codex", "both"], default="auto",

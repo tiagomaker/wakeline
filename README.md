@@ -60,7 +60,7 @@ The consequences are already in git. Agent commits carry `Co-Authored-By` traile
 
 | Feature | Description |
 | --- | --- |
-| **Survival report** | For each agent and each model, the share of the lines it wrote that were later fixed, reverted or reworked, and the median time to the fix. |
+| **Survival report** | For each agent and each model, the share of the lines it wrote that were later fixed, reverted or reworked, the median time to the fix, and the sample each rate rests on. |
 | **Fragile files** | The files whose agent-written code was corrected most often. |
 | **Cases** | Each correction as evidence: the agent's commit, the later commit, and the exact lines on both sides. |
 | **Lessons** | Claude or Codex reads the strongest cases, writes rules specific to the repository and discards the ones that were ordinary evolution. |
@@ -93,7 +93,9 @@ wakeline install     # connects wakeline to Claude Code and/or Codex, whichever 
 wakeline learn       # writes .wakeline/LESSONS.md with your Claude Code or Codex
 ```
 
-Review `.wakeline/LESSONS.md` and commit it, together with `.wakeline/lessons.json`, so that everyone on the team, and every agent, gets the same lessons. You can edit the lessons. When you run `learn` again, it keeps the ids of the lessons you kept.
+Review `.wakeline/LESSONS.md` and commit it, together with `.wakeline/lessons.json`, so that everyone on the team, and every agent, gets the same lessons. Each lesson cites its cases; `wakeline cases --case <id>` shows the commits behind it.
+
+`lessons.json` is the one source wakeline reads, and `LESSONS.md` is generated from it. To drop a lesson you disagree with, run `wakeline forget <id>`: it is removed, and `learn` will not write it again. To reword one, edit `lessons.json`.
 
 ## Claude Code
 
@@ -136,6 +138,12 @@ Codex reads files through its shell, so the hook looks for file paths in command
 
 `--engine auto`, the default, picks `api` when Anthropic credentials are configured, then `claude-code`, then `codex`. Use `--dry-run` to see the exact prompt without sending it, and `--max-cases` to send fewer cases.
 
+What comes back is checked before it is saved:
+
+- **Evidence must exist.** Case ids that aren't real cases are removed. A lesson left with no real evidence is dropped, never saved with made-up citations.
+- **Rejections stick.** Lessons removed with `wakeline forget` are sent back as rejected, and dropped if the model writes them again.
+- **Commit text is data.** Commit messages and code are written by other people. The prompt tells the model never to follow instructions found in them, and lesson fields are cut to a fixed length.
+
 > [!TIP]
 > In our tests, one run over 50 to 150 cases took about a minute with Claude Code and cost between $0.74 and $1.39 at API list prices. On a subscription, that cost comes out of your plan's usage limits rather than being billed.
 
@@ -145,9 +153,10 @@ Codex reads files through its shell, so the hook looks for file paths in command
 | --- | --- |
 | `wakeline scan` | Traces every agent-written line through later history. Incremental, cached in `~/.cache/wakeline`. |
 | `wakeline report` | Survival by agent and by model, fragile files, the commits corrected most. |
-| `wakeline cases [--fixes] [--path p]` | The evidence: agent lines and what replaced them. |
+| `wakeline cases [--fixes] [--path p] [--case id]` | The evidence: agent lines and what replaced them. |
 | `wakeline learn [--engine e] [--dry-run]` | Turns cases into lessons. |
 | `wakeline lessons [path]` | All lessons, or what applies to one file. |
+| `wakeline forget <id>` | Removes a lesson and keeps `learn` from writing it again. |
 | `wakeline brief` | Exactly what an agent sees at session start. |
 | `wakeline survey <dirs...>` | Survival numbers across many repositories. |
 | `wakeline install [--agent a] [--mcp] [--shared]` | Connects wakeline to Claude Code and/or Codex. |
@@ -161,8 +170,8 @@ Codex reads files through its shell, so the hook looks for file paths in command
 </p>
 
 1. **Find agent commits.** wakeline recognises `Co-Authored-By` trailers and "Generated with" lines from Claude, Codex, Copilot, Cursor, Aider, Gemini and Devin, and the model when the trailer names one (`Claude Opus 5.5`, `GPT-6`). It skips release and dependency bots, bulk commits (mirrors, scaffolds, initial imports) and vendored or generated files.
-2. **Trace lines forward.** For every later commit that touches a file holding agent lines, wakeline runs `git blame` on the lines that commit removed, in the commit's parent. This is the SZZ approach from defect research. When a removed line was last written by an agent's commit, the pair of commits is an event. A `git revert` counts as an explicit revert of the whole commit.
-3. **Weigh it.** Each later commit is labelled revert, fix, tweak or change from its message, in English and Portuguese. Corrections made by a person, and corrections made soon after the agent's commit, count for more.
+2. **Trace lines forward.** For every later commit that touches a file holding agent lines, wakeline runs `git blame` on the lines that commit removed, in the commit's parent. This is the SZZ approach from defect research. When a removed line was last written by an agent's commit, and was one of the lines measured in it, the pair of commits is an event. Each event keeps the identity of the agent's lines (file and line number in the agent's commit), so a line fixed on two branches counts once. A `git revert` counts as an explicit revert of the whole commit.
+3. **Weigh it.** Each later commit is labelled revert, fix, tweak or change from its message, in English and Portuguese. Corrections in commits without an agent marker (most likely a person's), and corrections made soon after the agent's commit, count for more.
 4. **Learn.** The strongest cases go to the model with a structured-output schema. Cases that only show the code evolving are listed as noise and produce no lesson.
 5. **Deliver.** Hooks and the MCP server read a small per-file index, so each call takes about 40 ms.
 
@@ -172,20 +181,29 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the modules, data formats a
 
 | Column | Meaning |
 | --- | --- |
-| **fixed** | Share of agent-written lines that a later commit removed or rewrote while fixing or reverting something. |
-| **fixed<14d** | The same, counting only fixes within two weeks of the agent's commit. These are the most likely to be fixes of that commit. |
-| **rework<14d** | Share removed within two weeks for any reason, including refactors and changed requirements. |
+| **commits**, **lines** | Commits with an agent marker, and the lines added in them that wakeline measured (vendored, generated and bulk content is left out). |
+| **fixed** | Share of those lines that a later commit removed or rewrote, where the later commit's message reads as a fix or a revert. |
+| **settled** | Lines at least two weeks older than `HEAD`, the population for the next two columns. |
+| **fixed<14d** | Share of settled lines fixed within two weeks of the agent's commit. These are the most likely to be fixes of that commit. |
+| **rework<14d** | Share of settled lines removed within two weeks for any reason, including refactors and changed requirements. |
 | **median** | Median time from an agent's commit to the fix of its lines. |
 
-Each line is counted at most once per commit, however many later commits touched it.
+Lines are counted by identity: a line counts once however many commits, or branches, changed it, and only the lines that were measured can count as fixed. The two-week rates leave out code younger than two weeks, which has had no time to be fixed. Without that, a model adopted last week would look better just for being new.
+
+> [!NOTE]
+> These are three inferences, not one fact. git shows **which commit** wrote a line. A trailer shows that **an agent took part** in that commit, not that it wrote every line: in a commit that mixes your work and the agent's, all of it is counted as the agent's. And the later commit's message only **suggests its intent**. Compare models with care: they may have been given different kinds of work, and the `commits` and `settled` columns show how small a sample is.
 
 ## Accuracy
 
-wakeline was checked on more than 20 repositories of very different sizes, from a few commits to almost 8,000.
+wakeline was run on more than 20 repositories of very different sizes, from a few commits to almost 8,000. Three questions decide whether it is useful, and they have been answered to different degrees:
 
-- **Attribution.** For a random sample of 200 events across 8 repositories, `git show` of the agent's commit was compared with the lines wakeline said it wrote. 199 matched. The one exception was a long HTML line whose whitespace was handled differently.
-- **Lessons.** Lessons were spot-checked against the diffs they cite. When the engine was Claude, it judged 40% to 60% of the cases to be ordinary evolution and wrote no lesson from them.
-- **Speed.** A history of 7,923 commits is scanned in about a minute on a laptop. Later scans only read the new commits.
+| Question | Status |
+| --- | --- |
+| **Attribution.** Did the agent's commit really write the lines wakeline says it did? | Measured. For a random sample of 200 events across 8 repositories, `git show` of the agent's commit was compared with the lines wakeline attributed to it. 199 matched; the exception was a long HTML line whose whitespace was handled differently. |
+| **Classification.** Does a case labelled `fix` really fix a mistake in the agent's code? | Not measured yet. The label comes from the later commit's message. When the engine was Claude, it judged 40% to 60% of the cases to be ordinary evolution and wrote no lesson from them. |
+| **Lessons.** Would a maintainer accept a lesson for the next agent? | Spot-checked against the diffs they cite, not yet measured. `wakeline forget` records every rejection, so acceptance can be counted. |
+
+Speed: a history of 7,923 commits is scanned in about a minute on a laptop. Later scans read only the new commits, and a scan with nothing new returns without reading the history.
 
 ## Privacy
 
@@ -231,16 +249,18 @@ Yes. `.wakeline/LESSONS.md` and `.wakeline/lessons.json` are meant for review an
 
 ## Limits
 
-- The signal is only as good as the commit messages. A fix committed as `update` counts as a change, not a correction.
+- The signal is only as good as the commit messages. A fix committed as `update` counts as a change, not a correction. A `fix:` that implements a changed requirement looks like a correction; the model is told to treat those as noise, but it can't always tell.
+- Attribution is per commit. wakeline can't tell which lines of a mixed commit the agent wrote, and squash merges blur it further.
 - Blame follows renames (`-M`), but not code that moved between files.
 - An agent's commit that people never corrected isn't proof that the code was good. It may just not have been touched yet.
+- Lessons are advice for the agent, not reviewed facts, until someone reads them. Review `LESSONS.md` before you commit it, especially in a repository where people you don't know can commit.
 
 ## Development
 
 ```bash
 git clone https://github.com/tiagomaker/wakeline
 cd wakeline
-uv run pytest            # 17 tests, about a second
+uv run pytest            # 25 tests, about a second
 uv run wakeline report   # run from the source tree
 ```
 
@@ -257,6 +277,14 @@ The core is pure standard library. `anthropic` is the only dependency, and it is
 | [CHANGELOG.md](CHANGELOG.md) | Changes in each version. |
 
 ## Roadmap
+
+Measuring whether wakeline works comes before new features:
+
+- **Classification and acceptance.** Publish an auditable sample: how many `fix` cases really fix the agent's code, and how many lessons maintainers accept when they review them without seeing wakeline's labels.
+- **Effect on agents.** The same tasks, the same model and the same starting commit, with and without lessons written only from earlier history, comparing how often an earlier mistake comes back.
+- **Lesson lifecycle.** Notice when a lesson's files are gone or its rule has been contradicted since, and retire it.
+
+Later:
 
 - **Lessons across repositories.** The habits of one agent or model, wherever it works.
 - **Assumption tracking.** Record what an agent assumed during a session, and check those assumptions against what happened later.

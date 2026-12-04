@@ -42,7 +42,7 @@ _AUTOMATION = re.compile(r"robot|dependabot|renovate|github-actions|release|merg
 
 @dataclass(frozen=True)
 class Authorship:
-    agent: str | None  # claude, codex, ... or None for a human-only commit
+    agent: str | None  # claude, codex, ... or None when no agent marker is found
     model: str | None  # "Claude Opus 5.5" when the trailer names it
 
 

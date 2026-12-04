@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 import time as _time
-from collections import Counter
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -19,7 +19,7 @@ from pathlib import Path
 from . import gitio
 from .detect import REVERT, authorship, change_kind, is_noise
 
-SCHEMA = 2
+SCHEMA = 3
 SNIPPET = 14  # lines of code kept per side of an event
 # An agent commit this large is an import (a mirror, a scaffold, an initial dump), not authored code.
 BULK_FILES, BULK_LINES = 200, 30000
@@ -36,6 +36,12 @@ class AICommit:
     subject: str
     lines_added: int
     files: list[str]
+    # The lines that were measured, per file: [first line, count] in this commit's version.
+    # Only these lines are traced, so the corrected lines are always a subset of the measured ones.
+    ranges: dict[str, list[list[int]]] = field(default_factory=dict)
+
+    def line_ids(self) -> set[tuple[str, int]]:
+        return {(p, n) for p, rs in self.ranges.items() for start, count in rs for n in range(start, start + count)}
 
 
 @dataclass
@@ -45,18 +51,26 @@ class Event:
     path: str
     lines: int  # how many of the origin's lines this hunk removed or rewrote
     kind: str  # revert | fix | tweak | change
-    later_agent: str | None  # None: a human made the later change
+    later_agent: str | None  # None: the later commit has no agent marker (most likely a person)
     later_subject: str
     delay: int  # seconds between the two commits
     removed: list[str] = field(default_factory=list)
     added: list[str] = field(default_factory=list)
     explicit_revert: bool = False
+    # Which of the origin's lines these are: the file's name in the origin commit and the line
+    # numbers there. Two branches that fix the same line give the same ids, so it counts once.
+    origin_path: str = ""
+    origin_lines: list[int] = field(default_factory=list)
+
+    def line_ids(self) -> set[tuple[str, int]]:
+        return {(self.origin_path, n) for n in self.origin_lines}
 
 
 @dataclass
 class Scan:
     schema: int = SCHEMA
     head: str | None = None
+    head_time: int = 0  # commit time of head: how long the newest agent code has been observed
     scanned_at: int = 0
     total_commits: int = 0
     processed: list[str] = field(default_factory=list)
@@ -125,18 +139,21 @@ def scan(repo: Path, full: bool = False, progress=None, workers: int | None = No
     """Scan the repository, reusing the previous scan when history only grew."""
     repo = gitio.repo_root(repo)
     head = gitio.head(repo)
-    history = gitio.commits(repo) if head else []
-    by_sha = {c.sha: c for c in history}
-
     prev = None if full else load(repo)
-    if prev and not set(prev.processed) <= by_sha.keys():
-        prev = None  # history was rewritten; start over
     if prev and prev.head == head:
-        return prev
+        return prev  # nothing new: no need to read the history at all
+    if prev and prev.head and not (head and gitio.is_ancestor(repo, prev.head, head)):
+        prev = None  # history was rewritten, or another branch is checked out: start over
 
     s = prev or Scan()
     done = set(s.processed)
-    todo = [c for c in history if c.sha not in done]
+    if not head:
+        todo = []
+    elif prev and prev.head:
+        todo = [c for c in gitio.commits(repo, head, f"^{prev.head}") if c.sha not in done]
+    else:
+        todo = gitio.commits(repo, head)
+    by_sha = {c.sha: c for c in todo}
     if not todo:
         s.head = head
         return s
@@ -183,33 +200,35 @@ def scan(repo: Path, full: bool = False, progress=None, workers: int | None = No
     def measure(sha: str):
         c = by_sha[sha]
         diff = gitio.commit_diff(repo, sha, c.parents[0] if c.parents else None)
-        files, added = [], 0
+        ranges, added = {}, 0
         for fd in diff:
-            if fd.binary or is_noise(fd.new_path):
+            if fd.binary or fd.new_path is None or is_noise(fd.new_path):
                 continue
             n = sum(len(h.added) for h in fd.hunks)
             if fd.old_path is None and n >= BIG_NEW_FILE:
                 continue
             if n:
-                files.append(fd.new_path)
+                ranges[fd.new_path] = [[h.new_start, h.new_count] for h in fd.hunks if h.added]
                 added += n
-        return sha, files, added
+        return sha, ranges, added
 
     measured = [sha for sha in authors if sha not in s.skipped]
-    for sha, files, added in pool.map(measure, measured):
+    for sha, ranges, added in pool.map(measure, measured):
         tick()
         c, a = by_sha[sha], authors[sha]
-        if len(files) >= BULK_FILES or added >= BULK_LINES:
-            s.skipped[sha] = f"bulk commit: {added} lines in {len(files)} files"
+        if len(ranges) >= BULK_FILES or added >= BULK_LINES:
+            s.skipped[sha] = f"bulk commit: {added} lines in {len(ranges)} files"
         elif added:
-            s.ai_commits[sha] = AICommit(sha, a.agent, a.model, c.time, c.subject, added, files)
+            s.ai_commits[sha] = AICommit(sha, a.agent, a.model, c.time, c.subject, added, list(ranges), ranges)
+
+    measured_lines = _Measured(s.ai_commits)
 
     # 3. Blame what each candidate commit removed (in parallel).
     def trace(c: gitio.Commit):
         parent = c.parents[0]
         diff = gitio.commit_diff(repo, c.sha, parent)
         agent = authors[c.sha].agent if c.sha in authors else None
-        return _trace(repo, c, parent, diff, s, ai_paths, agent)
+        return _trace(repo, c, parent, diff, s, ai_paths, agent, measured_lines)
 
     for evs in pool.map(trace, candidates):
         tick()
@@ -219,22 +238,46 @@ def scan(repo: Path, full: bool = False, progress=None, workers: int | None = No
     s.processed.extend(c.sha for c in todo)
     s.ai_paths = sorted(ai_paths)
     s.head = head
-    s.total_commits = len(history)
+    s.head_time = by_sha[head].time if head in by_sha else gitio.commit_time(repo, head)
+    s.total_commits = gitio.count_commits(repo, head)
     s.scanned_at = int(_time.time())
     save(repo, s)
     return s
 
 
-def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: set[str], agent: str | None) -> list[Event]:
+class _Measured:
+    """Answers "was this line of that agent commit measured?" quickly, by binary search."""
+
+    def __init__(self, ai_commits: dict[str, AICommit]):
+        self.starts: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
+        for sha, c in ai_commits.items():
+            for path, rs in c.ranges.items():
+                rs = sorted(rs)
+                self.starts[(sha, path)] = ([r[0] for r in rs], [r[0] + r[1] for r in rs])
+
+    def __contains__(self, key: tuple[str, str, int]) -> bool:
+        sha, path, line = key
+        found = self.starts.get((sha, path))
+        if not found:
+            return False
+        starts, ends = found
+        i = bisect_right(starts, line) - 1
+        return i >= 0 and line < ends[i]
+
+
+def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: set[str], agent: str | None,
+           measured: _Measured) -> list[Event]:
     kind = change_kind(c)
     events: list[Event] = []
 
     # `git revert` names its target: the whole commit was undone.
     explicit = {t for t in gitio.reverted_shas(c.message)}
+    reverted = set()
     for short in explicit:
         target = next((sha for sha in s.ai_commits if sha.startswith(short)), None)
         if target:
             o = s.ai_commits[target]
+            reverted.add(target)
             events.append(Event(target, c.sha, "*", o.lines_added, REVERT, agent, c.subject,
                                 c.time - o.time, explicit_revert=True))
 
@@ -248,15 +291,22 @@ def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: se
         ranges = [(h.old_start, h.old_start + h.old_count - 1) for h in hunks]
         blame = gitio.blame_lines(repo, parent, path, ranges)
         for h in hunks:
-            owners = [blame.get(h.old_start + k) for k in range(h.old_count)]
-            counts = Counter(o for o in owners if o in s.ai_commits and o != c.sha)
-            for origin, n in counts.items():
-                if any(e.explicit_revert and e.origin == origin for e in events):
-                    continue
-                removed = [h.removed[k] for k, o in enumerate(owners) if o == origin and k < len(h.removed)]
+            # Keep only lines that an agent commit wrote and that its measurement counted.
+            owners = []
+            for k in range(h.old_count):
+                b = blame.get(h.old_start + k)
+                owners.append(b if b and b[0] != c.sha and b[0] not in reverted and b in measured else None)
+            groups: dict[tuple[str, str], list[int]] = {}
+            for b in owners:
+                if b:
+                    groups.setdefault((b[0], b[1]), []).append(b[2])
+            for (origin, origin_path), lines in groups.items():
+                removed = [h.removed[k] for k, b in enumerate(owners)
+                           if b and b[:2] == (origin, origin_path) and k < len(h.removed)]
                 events.append(Event(
-                    origin, c.sha, path, n, kind, agent, c.subject,
+                    origin, c.sha, path, len(lines), kind, agent, c.subject,
                     c.time - s.ai_commits[origin].time,
                     _clip(removed), _clip(h.added),
+                    origin_path=origin_path, origin_lines=lines,
                 ))
     return events

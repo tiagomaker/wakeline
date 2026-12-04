@@ -33,20 +33,41 @@ def block(book: learn.LessonBook | None) -> str:
     return "\n".join(lines)
 
 
+class BlockError(RuntimeError):
+    """AGENTS.md has wakeline markers that do not pair up. Nothing is changed: a guess could
+    delete the instructions people wrote around the block."""
+
+
+def _span(text: str) -> tuple[int, int] | None:
+    """Where the block is: (start, end) or None. Raises BlockError when the markers are broken."""
+    begin = BEGIN.split(" (")[0]
+    starts, ends = text.count(begin), text.count(END)
+    if not starts and not ends:
+        return None
+    start = text.find(begin)
+    end = text.find(END, start) if start >= 0 else -1
+    if starts != 1 or ends != 1 or end < 0:
+        raise BlockError(f"AGENTS.md has {starts} wakeline:begin and {ends} wakeline:end marker(s), in an "
+                         "order wakeline cannot trust. Fix them by hand (keep one pair, begin before end); "
+                         "AGENTS.md was left unchanged.")
+    return start, end + len(END)
+
+
 def has_block(repo: Path) -> bool:
     p = path(repo)
-    return p.exists() and BEGIN.split(" (")[0] in p.read_text(encoding="utf-8")
+    if not p.exists():
+        return False
+    text = p.read_text(encoding="utf-8")
+    return BEGIN.split(" (")[0] in text or END in text
 
 
 def write(repo: Path, book: learn.LessonBook | None) -> None:
     p = path(repo)
     text = p.read_text(encoding="utf-8") if p.exists() else ""
     new = block(book)
-    start = text.find(BEGIN.split(" (")[0])
-    if start >= 0:
-        end = text.find(END, start)
-        end = len(text) if end < 0 else end + len(END)
-        text = text[:start] + new + text[end:]
+    span = _span(text)
+    if span:
+        text = text[:span[0]] + new + text[span[1]:]
     else:
         text = (text.rstrip() + "\n\n" if text.strip() else "") + new + "\n"
     p.write_text(text, encoding="utf-8")
@@ -57,9 +78,10 @@ def remove(repo: Path) -> bool:
     if not has_block(repo):
         return False
     text = p.read_text(encoding="utf-8")
-    start = text.find(BEGIN.split(" (")[0])
-    end = text.find(END, start)
-    end = len(text) if end < 0 else end + len(END)
+    span = _span(text)
+    if not span:
+        return False
+    start, end = span
     rest = (text[:start].rstrip() + "\n" + text[end:].lstrip("\n")).strip()
     if rest:
         p.write_text(rest + "\n", encoding="utf-8")

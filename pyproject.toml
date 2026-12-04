@@ -1,6 +1,6 @@
 [project]
 name = "wakeline"
-version = "0.1.0"
+version = "0.2.0"
 description = "Learn from what happened to the code your AI agents committed: trace fixes and reverts of agent-written lines and feed the lessons back to Claude Code."
 authors = [{ name = "tiagomaker" }]
 readme = "README.md"

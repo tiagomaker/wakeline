@@ -127,8 +127,11 @@ def install(repo: Path, agents: list[str] | None = None, shared: bool = False, m
         notes.append(f"Codex: hooks added to {path.relative_to(repo)}. Codex runs project hooks only in a "
                      "trusted project, with hooks enabled, after you approve them once in `/hooks`.")
         if agents_file:
-            agents_md.write(repo, learn.load(repo))
-            notes.append("Codex: lessons block added to AGENTS.md (refreshed by every `wakeline learn`)")
+            try:
+                agents_md.write(repo, learn.load(repo))
+                notes.append("Codex: lessons block added to AGENTS.md (refreshed by every `wakeline learn`)")
+            except agents_md.BlockError as exc:
+                notes.append(f"warning: {exc}")
         if mcp:
             cfg = codex_config(repo)
             text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
@@ -167,6 +170,9 @@ def uninstall(repo: Path) -> list[str]:
             else:
                 cfg.unlink()
             notes.append("MCP server removed from .codex/config.toml")
-    if agents_md.remove(repo):
-        notes.append("lessons block removed from AGENTS.md")
+    try:
+        if agents_md.remove(repo):
+            notes.append("lessons block removed from AGENTS.md")
+    except agents_md.BlockError as exc:
+        notes.append(f"warning: {exc}")
     return notes or ["nothing to remove"]

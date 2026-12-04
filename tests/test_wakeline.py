@@ -250,3 +250,142 @@ def test_codex_hooks_and_agents_md(story, monkeypatch):
     install.uninstall(repo)
     assert (repo / "AGENTS.md").read_text() == "# Project rules\n\nUse tabs.\n"
     assert not (repo / ".codex" / "hooks.json").exists() and not (repo / ".codex" / "config.toml").exists()
+
+
+# --- regressions from external review: each scenario has an objectively right answer ----------
+
+@pytest.fixture()
+def empty(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAKELINE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.name", "Dev")
+    git(repo, "config", "user.email", "dev@example.com")
+    write(repo, "README.md", "x\n")
+    do_commit(repo, "initial", T0)
+    return repo
+
+
+T0 = 1_700_000_000
+DAY = 86400
+
+
+def test_unmeasured_file_is_not_traced(empty):
+    """A 2,000-line new file is left out of the measurement, so a fix to it says nothing."""
+    repo = empty
+    write(repo, "a.py", "A = 1\n")
+    write(repo, "big.py", "".join(f"V{i} = {i}\n" for i in range(2000)))
+    do_commit(repo, "feat: add a and big" + CLAUDE, T0 + 100)
+    write(repo, "big.py", "V0 = -1\n" + "".join(f"V{i} = {i}\n" for i in range(1, 2000)))
+    do_commit(repo, "fix: V0", T0 + 200)
+    r = stats.build(mine.scan(repo))
+    assert (r.overall.lines, r.overall.corrected) == (1, 0)
+    assert r.fragile == [] and r.worst == []
+
+
+def test_same_line_fixed_on_two_branches_counts_once(empty):
+    repo = empty
+    write(repo, "f.py", "one = 1\ntwo = 2\n")
+    do_commit(repo, "feat: f" + CLAUDE, T0 + 100)
+    git(repo, "checkout", "-q", "-b", "other")
+    write(repo, "f.py", "one = 11\ntwo = 2\n")
+    do_commit(repo, "fix: one on other", T0 + 200)
+    git(repo, "checkout", "-q", "main")
+    write(repo, "f.py", "one = 11\ntwo = 2\n")
+    do_commit(repo, "fix: one on main", T0 + 300)
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-ff", "-m", "merge", "other"], check=True,
+                   capture_output=True, env={"PATH": "/usr/bin:/bin", "HOME": str(repo),
+                                             "GIT_AUTHOR_DATE": f"{T0 + 400} +0000",
+                                             "GIT_COMMITTER_DATE": f"{T0 + 400} +0000"})
+    s = mine.scan(repo)
+    assert len([e for e in s.events if e.kind == FIX]) == 2
+    r = stats.build(s)
+    assert (r.overall.lines, r.overall.corrected) == (2, 1)
+    assert r.fragile == [("f.py", 1, 2)]
+
+
+def test_index_counts_lines_per_file(empty):
+    repo = empty
+    write(repo, "a.py", "a = 1\n")
+    write(repo, "b.py", "b1 = 1\nb2 = 2\nb3 = 3\n")
+    do_commit(repo, "feat: a and b" + CLAUDE, T0 + 100)
+    write(repo, "a.py", "a = 0\n")
+    write(repo, "b.py", "b1 = 0\nb2 = 0\nb3 = 0\n")
+    do_commit(repo, "fix: values", T0 + 200)
+    idx = context.build_index(repo, mine.scan(repo))
+    assert idx["files"]["a.py"]["lines"] == 1 and idx["files"]["b.py"]["lines"] == 3
+
+
+def test_two_week_rates_count_only_settled_code(empty):
+    repo = empty
+    write(repo, "old.py", "x = 1\n")
+    do_commit(repo, "feat: old" + CLAUDE, T0 + 100)
+    write(repo, "old.py", "x = 2\n")
+    do_commit(repo, "fix: x", T0 + 200)
+    s = mine.scan(repo)
+    assert stats.build(s).overall.early_pct is None  # nothing is two weeks old yet
+    write(repo, "new.py", "y = 1\n")
+    do_commit(repo, "feat: new" + CLAUDE, T0 + 20 * DAY)
+    o = stats.build(mine.scan(repo)).overall
+    assert (o.lines, o.settled_lines, o.early) == (2, 1, 1)
+    assert o.early_pct == 100.0 and o.corrected_pct == 50.0
+
+
+def test_unchanged_head_skips_history(story, monkeypatch):
+    repo, *_ = story
+    first = mine.scan(repo)
+    monkeypatch.setattr(mine.gitio, "commits", lambda *a, **k: pytest.fail("history was read"))
+    assert mine.scan(repo).head == first.head
+
+
+def run_learn(repo, scan, monkeypatch, answer):
+    monkeypatch.setattr(learn, "_ask_claude_code", lambda text, model: (answer, "test"))
+    return learn.learn(repo, scan, engine="claude-code")
+
+
+def test_lessons_need_real_evidence(story, monkeypatch):
+    repo, *_ = story
+    scan = mine.scan(repo)
+    real = cases.build(scan)[0].id
+    lesson = {"id": "x", "title": "T", "rule": "R", "why": "W", "scope": ["app/**"],
+              "severity": "high", "category": "product"}
+    answer = {"lessons": [dict(lesson, id="made-up", evidence=["unknown-id"]),
+                          dict(lesson, id="real", evidence=[real, "unknown-id"])],
+              "noise_cases": ["nope"]}
+    book, _, _, notes = run_learn(repo, scan, monkeypatch, answer)
+    assert [l.id for l in book.lessons] == ["real"]
+    assert book.lessons[0].evidence == [real] and book.lessons[0].added
+    assert book.noise_cases == []
+    assert any("made-up" not in n and "unknown-id" in n for n in notes)
+    assert [l.id for l in learn.load(repo).lessons] == ["real"]
+
+
+def test_forget_keeps_a_lesson_out(story, monkeypatch):
+    repo, *_ = story
+    scan = mine.scan(repo)
+    real = cases.build(scan)[0].id
+    answer = {"lessons": [{"id": "reopened", "title": "T", "rule": "Check reopened.", "why": "W",
+                           "scope": ["app/**"], "evidence": [real], "severity": "high",
+                           "category": "product"}], "noise_cases": []}
+    run_learn(repo, scan, monkeypatch, answer)
+    lesson, _ = learn.forget(repo, "reopened")
+    assert lesson and not learn.load(repo).lessons
+    assert "generated from `lessons.json`" in (repo / ".wakeline" / "LESSONS.md").read_text()
+    book, text, _, notes = run_learn(repo, scan, monkeypatch, answer)
+    assert "Rejected lessons" in text and "Check reopened." in text
+    assert not book.lessons and any("rejected" in n for n in notes)
+
+
+def test_broken_agents_md_markers_are_left_alone(story):
+    repo, *_ = story
+    from wakeline import agents_md
+    text = f"# Rules\n\n{agents_md.BEGIN}\n- old lesson\n\n## Local rules\n\nNever push to main.\n"
+    (repo / "AGENTS.md").write_text(text)
+    notes = install.uninstall(repo)
+    assert any("left unchanged" in n for n in notes)
+    assert (repo / "AGENTS.md").read_text() == text
+    with pytest.raises(agents_md.BlockError):
+        agents_md.write(repo, None)
+    assert (repo / "AGENTS.md").read_text() == text

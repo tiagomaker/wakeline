@@ -51,10 +51,10 @@ class Commit:
         return self.message.split("\n", 1)[0].strip()
 
 
-def commits(repo: Path, rev: str = "HEAD") -> list[Commit]:
-    """All commits reachable from rev, oldest first."""
+def commits(repo: Path, *revs: str) -> list[Commit]:
+    """All commits reachable from the revisions (default HEAD; `^X` excludes X's history), oldest first."""
     fmt = FIELD.join(["%H", "%P", "%an", "%ae", "%at", "%B"]) + RECORD
-    out = git(repo, "log", "--reverse", f"--format={fmt}", rev)
+    out = git(repo, "log", "--reverse", f"--format={fmt}", *(revs or ("HEAD",)))
     result = []
     for rec in out.split(RECORD):
         rec = rec.strip("\n")
@@ -162,8 +162,9 @@ def touched_files(repo: Path, rev_args: list[str]) -> dict[str, list[tuple[str |
 _BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) (\d+) (\d+)(?: (\d+))?$")
 
 
-def blame_lines(repo: Path, rev: str, path: str, ranges: list[tuple[int, int]]) -> dict[int, str]:
-    """Map each line number (in `rev`) of the given inclusive ranges to the commit that last wrote it."""
+def blame_lines(repo: Path, rev: str, path: str, ranges: list[tuple[int, int]]) -> dict[int, tuple[str, str, int]]:
+    """For each line number (in `rev`) of the given inclusive ranges: the commit that last wrote it,
+    the file's name in that commit and the line's number there. Together they identify the line."""
     if not ranges:
         return {}
     args = ["blame", "--porcelain", "-w", "-M"]
@@ -171,12 +172,39 @@ def blame_lines(repo: Path, rev: str, path: str, ranges: list[tuple[int, int]]) 
         args += ["-L", f"{start},{end}"]
     args += [rev, "--", path]
     out = git(repo, *args, check=False)
-    result: dict[int, str] = {}
+    result: dict[int, tuple[str, str, int]] = {}
+    # Porcelain names the file after the first line of each group; the group's other lines follow it.
+    pending: list[tuple[int, str, int]] = []
+    name = path
     for line in out.split("\n"):
         m = _BLAME_HEADER.match(line)
         if m:
-            result[int(m.group(3))] = m.group(1)
+            entry = (int(m.group(3)), m.group(1), int(m.group(2)))
+            if m.group(4) is not None or pending:
+                pending.append(entry)
+            else:
+                result[entry[0]] = (entry[1], name, entry[2])
+        elif line.startswith("filename "):
+            name = line[9:]
+            for final, sha, orig in pending:
+                result[final] = (sha, name, orig)
+            pending = []
+    for final, sha, orig in pending:
+        result[final] = (sha, name, orig)
     return result
+
+
+def is_ancestor(repo: Path, older: str, newer: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", older, newer],
+                          capture_output=True).returncode == 0
+
+
+def count_commits(repo: Path, rev: str) -> int:
+    return int(git(repo, "rev-list", "--count", rev, check=False).strip() or 0)
+
+
+def commit_time(repo: Path, rev: str) -> int:
+    return int(git(repo, "log", "-1", "--format=%ct", rev, check=False).strip() or 0)
 
 
 def file_count_lines(repo: Path, rev: str, path: str) -> int:

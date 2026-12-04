@@ -31,12 +31,12 @@ def build_index(repo: Path, scan: Scan) -> dict:
         for p in c.paths:
             f = files[p]
             f["cases"] += 1
-            f["lines"] += c.lines
+            f["lines"] += c.path_lines.get(p, 0)
             f["recent"].append({
                 "agent_commit": c.origin_subject[:100],
                 "fix": c.later_subject[:100],
                 "days": c.delay_days,
-                "by": "human" if c.by_human else "agent",
+                "by": "unmarked" if c.by_human else "agent",
                 "case": c.id,
             })
     for f in files.values():
@@ -48,8 +48,8 @@ def build_index(repo: Path, scan: Scan) -> dict:
             "ai_commits": r.overall.commits,
             "ai_lines": r.overall.lines,
             "corrected_pct": round(r.overall.corrected_pct, 1),
-            "early_pct": round(r.overall.early_pct, 1),
-            "rewritten_pct": round(r.overall.rewritten_pct, 1),
+            "early_pct": None if r.overall.early_pct is None else round(r.overall.early_pct, 1),
+            "rewritten_pct": None if r.overall.rewritten_pct is None else round(r.overall.rewritten_pct, 1),
         },
         "files": dict(files),
     }
@@ -82,12 +82,14 @@ def session_brief(repo: Path, idx: dict | None, book: learn.LessonBook | None) -
     s = idx["summary"]
     if not s["ai_commits"]:
         return ""
-    lines = [
-        "wakeline: what happened to code AI agents committed in this repository.",
-        f"{_n(s['ai_commits'], 'agent commit')}, {_n(s['ai_lines'], 'line')}. "
-        f"{s['corrected_pct']}% of those lines were later removed by a fix or revert "
-        f"({s['early_pct']}% within two weeks); {s['rewritten_pct']}% were rewritten within two weeks for any reason.",
-    ]
+    head = (f"{_n(s['ai_commits'], 'commit')} with an AI agent marker, {_n(s['ai_lines'], 'line')}. "
+            f"{s['corrected_pct']}% of those lines were later removed by a commit classified as a fix or revert")
+    if s.get("early_pct") is not None:
+        head += (f" ({s['early_pct']}% within two weeks); {s['rewritten_pct']}% were rewritten within two weeks "
+                 "for any reason (two-week rates count code at least two weeks old).")
+    else:
+        head += "."
+    lines = ["wakeline: what happened to code AI agents committed in this repository.", head]
     if book and book.lessons:
         lines.append("Lessons learned from those corrections (follow them; full text in .wakeline/LESSONS.md):")
         for l in book.ranked()[:MAX_SESSION_LESSONS]:
@@ -113,7 +115,8 @@ def file_brief(repo: Path, rel: str, idx: dict | None, book: learn.LessonBook | 
     if f:
         out.append(f"- agent code in this file was corrected {_n(f['cases'], 'time')} ({_n(f['lines'], 'line')}). Recent:")
         for r in f["recent"]:
-            out.append(f"  - \"{r['agent_commit']}\" was fixed {_ago(r['days'])} by a {r['by']}: \"{r['fix']}\"")
+            who = "an agent" if r["by"] == "agent" else "a commit with no agent marker"
+            out.append(f"  - \"{r['agent_commit']}\" was fixed {_ago(r['days'])} by {who}: \"{r['fix']}\" (case {r['case']})")
     if not out:
         return ""
     return f"wakeline: {rel} has a history. Before you change it, see what happened to earlier agent changes to it:\n" + "\n".join(out)
