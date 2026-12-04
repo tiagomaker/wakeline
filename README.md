@@ -169,9 +169,9 @@ What comes back is checked before it is saved:
   <img src="docs/assets/architecture.svg" width="900" alt="git history is traced into events, grouped into cases, turned into lessons by Claude or Codex, and delivered at session start, before a file, and on request">
 </p>
 
-1. **Find agent commits.** wakeline recognises `Co-Authored-By` trailers and "Generated with" lines from Claude, Codex, Copilot, Cursor, Aider, Gemini and Devin, and the model when the trailer names one (`Claude Opus 5.5`, `GPT-6`). It skips release and dependency bots, bulk commits (mirrors, scaffolds, initial imports) and vendored or generated files.
-2. **Trace lines forward.** For every later commit that touches a file holding agent lines, wakeline runs `git blame` on the lines that commit removed, in the commit's parent. This is the SZZ approach from defect research. When a removed line was last written by an agent's commit, and was one of the lines measured in it, the pair of commits is an event. Each event keeps the identity of the agent's lines (file and line number in the agent's commit), so a line fixed on two branches counts once. A `git revert` counts as an explicit revert of the whole commit.
-3. **Weigh it.** Each later commit is labelled revert, fix, tweak or change from its message, in English and Portuguese. Corrections in commits without an agent marker (most likely a person's), and corrections made soon after the agent's commit, count for more.
+1. **Find agent commits.** wakeline recognises `Co-Authored-By` trailers and "Generated with" lines from Claude, Codex, Copilot, Cursor, Aider, Gemini and Devin, and the model when the trailer names one (`Claude Opus 5.5`, `GPT-6`). The identity must be the one the agent signs with, so a contributor named Claude or Devin is not taken for an agent. It skips release and dependency bots, bulk commits (mirrors, scaffolds, initial imports) and vendored or generated files.
+2. **Trace lines forward.** For every later commit that touches a file holding agent lines, wakeline runs `git blame` on the lines that commit removed, in the commit's parent. This is the SZZ approach from defect research. When a removed line was last written by an agent's commit, and was one of the lines measured in it, the pair of commits is an event. Each event keeps the identity of the agent's lines (file and line number in the agent's commit), so a line fixed on two branches counts once. A `git revert` counts as a revert of the commit it names, not of every line it touches.
+3. **Weigh it.** Each later commit is labelled revert, fix, tweak or change from its subject line, in English and Portuguese. A case counts for more when the later commit has no agent marker (most likely a person's), when it came soon after the agent's commit, and when most of what it removed was the agent's code rather than a line it touched in passing.
 4. **Learn.** The strongest cases go to the model with a structured-output schema. Cases that only show the code evolving are listed as noise and produce no lesson.
 5. **Deliver.** Hooks and the MCP server read a small per-file index, so each call takes about 40 ms.
 
@@ -188,7 +188,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the modules, data formats a
 | **rework<14d** | Share of settled lines removed within two weeks for any reason, including refactors and changed requirements. |
 | **median** | Median time from an agent's commit to the fix of its lines. |
 
-Lines are counted by identity: a line counts once however many commits, or branches, changed it, and only the lines that were measured can count as fixed. The two-week rates leave out code younger than two weeks, which has had no time to be fixed. Without that, a model adopted last week would look better just for being new.
+Lines are counted by identity: a line counts once however many commits, or branches, changed it, and only the lines that were measured can count as fixed.
+
+**fixed** is an upper bound on mistakes. A commit that fixes something else and touches an agent line on the way counts too, and in a busy repository that is the common case (see [Accuracy](#accuracy)). The lessons, not this column, are where a model separates the two. The two-week rates leave out code younger than two weeks, which has had no time to be fixed. Without that, a model adopted last week would look better just for being new.
 
 > [!NOTE]
 > These are three inferences, not one fact. git shows **which commit** wrote a line. A trailer shows that **an agent took part** in that commit, not that it wrote every line: in a commit that mixes your work and the agent's, all of it is counted as the agent's. And the later commit's message only **suggests its intent**. Compare models with care: they may have been given different kinds of work, and the `commits` and `settled` columns show how small a sample is.
@@ -200,10 +202,10 @@ wakeline was run on more than 20 repositories of very different sizes, from a fe
 | Question | Status |
 | --- | --- |
 | **Attribution.** Did the agent's commit really write the lines wakeline says it did? | Measured. For a random sample of 200 events across 8 repositories, `git show` of the agent's commit was compared with the lines wakeline attributed to it. 199 matched; the exception was a long HTML line whose whitespace was handled differently. |
-| **Classification.** Does a case labelled `fix` really fix a mistake in the agent's code? | Not measured yet. The label comes from the later commit's message. When the engine was Claude, it judged 40% to 60% of the cases to be ordinary evolution and wrote no lesson from them. |
+| **Classification.** Does a case labelled `fix` really fix a mistake in the agent's code? | Sampled, not yet measured properly. In 15 random `fix` cases from one large repository with many contributors, read by hand, 3 clearly corrected the agent's code, 2 were borderline and 10 were fixes of something else that touched an agent line. Among the cases `learn` sends first, a sample of 10 had 5 clear and 5 borderline. The reader knew how the cases were chosen, so treat both as a first look. When the engine was Claude, it judged 40% to 60% of the cases to be ordinary evolution and wrote no lesson from them. |
 | **Lessons.** Would a maintainer accept a lesson for the next agent? | Spot-checked against the diffs they cite, not yet measured. `wakeline forget` records every rejection, so acceptance can be counted. |
 
-Speed: a history of 7,923 commits is scanned in about a minute on a laptop. Later scans read only the new commits, and a scan with nothing new returns without reading the history.
+Speed: a history of 7,923 commits is scanned in about a minute on a laptop. Later scans read only the commits no scan has seen, on any branch or worktree, and a scan with nothing new returns without reading the history.
 
 ## Privacy
 
@@ -232,7 +234,7 @@ wakeline still works: a later agent commit that fixes an earlier one is a self-c
 <details>
 <summary><strong>Will the hooks slow my agent down?</strong></summary>
 
-They read a small cached index and finish in about 40 ms. At session start, if new commits arrived, wakeline scans them first. Above 300 new commits it skips the scan and leaves it to `wakeline scan`.
+They read a small cached index and finish in about 40 ms. At session start, if new commits arrived, wakeline scans them first. Above 300 new commits it skips the scan and leaves it to `wakeline scan`. Switching branches or opening a new worktree only reads the commits that are new.
 </details>
 
 <details>
@@ -260,7 +262,7 @@ Yes. `.wakeline/LESSONS.md` and `.wakeline/lessons.json` are meant for review an
 ```bash
 git clone https://github.com/tiagomaker/wakeline
 cd wakeline
-uv run pytest            # 25 tests, about a second
+uv run pytest            # 45 tests, about a second
 uv run wakeline report   # run from the source tree
 ```
 

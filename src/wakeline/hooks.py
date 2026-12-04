@@ -1,4 +1,4 @@
-"""Claude Code hook entry points. They never fail the session: on any error they stay silent."""
+"""Claude Code and Codex hook entry points. They never fail the session: on any error they stay silent."""
 
 from __future__ import annotations
 
@@ -38,18 +38,9 @@ def refresh(repo: Path) -> dict | None:
     head = gitio.head(repo)
     if idx and idx.get("head") == head:
         return idx
-    prev = mine.load(repo)
-    if prev is not None and prev.head != head:
-        since = [f"^{prev.head}"] if prev.head else []
-        new = gitio.git(repo, "rev-list", "--count", head, *since, check=False).strip()
-        if int(new or 0) > MAX_HOOK_COMMITS:
-            return idx
-        prev = mine.scan(repo)
-    elif prev is None:
-        if int(gitio.git(repo, "rev-list", "--count", "HEAD", check=False).strip() or 0) > MAX_HOOK_COMMITS:
-            return idx
-        prev = mine.scan(repo)
-    return context.build_index(repo, prev)
+    if mine.pending(repo, head) > MAX_HOOK_COMMITS:
+        return idx  # too much to read inside a hook: `wakeline scan` does it
+    return context.build_index(repo, mine.scan(repo))
 
 
 def session_start(payload: dict) -> None:

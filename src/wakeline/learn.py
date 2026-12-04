@@ -302,7 +302,7 @@ def learn(repo: Path, scan: Scan, max_cases: int = MAX_CASES, model: str | None 
         model = model or MODEL
         data, usage = {"api": _ask_api, "claude-code": _ask_claude_code}[chosen](text, model)
 
-    book, notes = validate(data, {c.id for c in all_cases}, previous)
+    book, notes = validate(data, {c.id for c in all_cases}, previous, {c.id for c in picked})
     book.head, book.model, book.cases_seen = scan.head, model, len(picked)
     save(repo, book, scan)
     _refresh_agents_md(repo, book, notes)
@@ -317,7 +317,8 @@ def _clip(text: str, n: int) -> str:
     return text if len(text) <= n else text[: n - 1].rstrip() + "…"
 
 
-def validate(data: dict, known: set[str], previous: LessonBook | None) -> tuple[LessonBook, list[str]]:
+def validate(data: dict, known: set[str], previous: LessonBook | None,
+             shown: set[str] | None = None) -> tuple[LessonBook, list[str]]:
     """Keep only lessons that cite cases that exist. A lesson whose evidence is all unknown would
     reach agents looking like an audited conclusion, so it is dropped, not saved with made-up ids."""
     import datetime
@@ -351,7 +352,12 @@ def validate(data: dict, known: set[str], previous: LessonBook | None) -> tuple[
         seen.add(l["id"])
         l["added"] = old[l["id"]].added if l["id"] in old and old[l["id"]].added else today
         lessons.append(Lesson(**l))
-    noise = [c for c in data.get("noise_cases", []) if c in known]
+    # The latest verdict wins for the cases shown this time; cases not shown keep their earlier one.
+    cited = {e for l in lessons for e in l.evidence}
+    shown = shown or set()
+    noise = [c for c in (previous.noise_cases if previous else []) if c in known and c not in shown]
+    noise += [c for c in dict.fromkeys(data.get("noise_cases", [])) if c in known and c not in noise]
+    noise = [c for c in noise if c not in cited]
     book = LessonBook(lessons=lessons, noise_cases=noise, rejected=list(previous.rejected) if previous else [])
     return book, notes
 

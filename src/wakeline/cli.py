@@ -219,7 +219,14 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=lambda a: __import__("wakeline.mcp", fromlist=["serve"]).serve(Path(a.repo)))
 
     args = ap.parse_args(argv)
-    return args.fn(args) or 0
+    try:
+        code = args.fn(args) or 0
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:  # the reader (`head`, `less`) went away
+        import os
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
 
 
 if __name__ == "__main__":

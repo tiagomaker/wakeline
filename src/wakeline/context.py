@@ -25,8 +25,11 @@ def index_path(repo: Path) -> Path:
 def build_index(repo: Path, scan: Scan) -> dict:
     """Per-file history of corrections, plus the headline numbers."""
     files: dict[str, dict] = defaultdict(lambda: {"cases": 0, "lines": 0, "recent": []})
+    # Cases the model read and judged ordinary evolution are not shown to agents as corrections.
+    book = learn.load(repo)
+    noise = set(book.noise_cases) if book else set()
     for c in cases_mod.build(scan):
-        if c.kind not in (FIX, REVERT):
+        if c.kind not in (FIX, REVERT) or c.id in noise:
             continue
         for p in c.paths:
             f = files[p]
@@ -38,9 +41,10 @@ def build_index(repo: Path, scan: Scan) -> dict:
                 "days": c.delay_days,
                 "by": "unmarked" if c.by_human else "agent",
                 "case": c.id,
+                "weight": round(c.weight, 2),
             })
     for f in files.values():
-        f["recent"] = sorted(f["recent"], key=lambda r: r["days"])[:3]
+        f["recent"] = sorted(f["recent"], key=lambda r: -r["weight"])[:3]  # the clearest corrections
     r = stats.build(scan)
     idx = {
         "head": scan.head,
@@ -77,20 +81,23 @@ def _ago(days: float) -> str:
 
 
 def session_brief(repo: Path, idx: dict | None, book: learn.LessonBook | None) -> str:
-    if not idx:
+    """What an agent is told at session start. The lessons live in the repository, so they are
+    given even where nothing has been scanned yet (a fresh clone, a new worktree)."""
+    s = (idx or {}).get("summary") or {}
+    has_lessons = bool(book and book.lessons)
+    if not s.get("ai_commits") and not has_lessons:
         return ""
-    s = idx["summary"]
-    if not s["ai_commits"]:
-        return ""
-    head = (f"{_n(s['ai_commits'], 'commit')} with an AI agent marker, {_n(s['ai_lines'], 'line')}. "
-            f"{s['corrected_pct']}% of those lines were later removed by a commit classified as a fix or revert")
-    if s.get("early_pct") is not None:
-        head += (f" ({s['early_pct']}% within two weeks); {s['rewritten_pct']}% were rewritten within two weeks "
-                 "for any reason (two-week rates count code at least two weeks old).")
-    else:
-        head += "."
-    lines = ["wakeline: what happened to code AI agents committed in this repository.", head]
-    if book and book.lessons:
+    lines = ["wakeline: what happened to code AI agents committed in this repository."]
+    if s.get("ai_commits"):
+        head = (f"{_n(s['ai_commits'], 'commit')} with an AI agent marker, {_n(s['ai_lines'], 'line')}. "
+                f"{s['corrected_pct']}% of those lines were later removed by a commit that reads as a fix or a revert")
+        if s.get("early_pct") is not None:
+            head += (f" ({s['early_pct']}% within two weeks); {s['rewritten_pct']}% were rewritten within two weeks "
+                     "for any reason (two-week rates count code at least two weeks old).")
+        else:
+            head += "."
+        lines.append(head)
+    if has_lessons:
         lines.append("Lessons learned from those corrections (follow them; full text in .wakeline/LESSONS.md):")
         for l in book.ranked()[:MAX_SESSION_LESSONS]:
             where = "" if l.repo_wide else f" [{', '.join(l.scope[:3])}]"
@@ -98,9 +105,9 @@ def session_brief(repo: Path, idx: dict | None, book: learn.LessonBook | None) -
         rest = len(book.lessons) - MAX_SESSION_LESSONS
         if rest > 0:
             lines.append(f"- ... {rest} more in .wakeline/LESSONS.md")
-    hot = sorted(idx["files"].items(), key=lambda kv: (-kv[1]["cases"], -kv[1]["lines"]))[:5]
+    hot = sorted((idx or {}).get("files", {}).items(), key=lambda kv: (-kv[1]["cases"], -kv[1]["lines"]))[:5]
     if hot:
-        lines.append("Files where agent code was corrected most: "
+        lines.append("Files where fix commits changed agent code most often: "
                      + ", ".join(f"{p} ({v['cases']}x)" for p, v in hot)
                      + ". You will get their history before editing them.")
     return "\n".join(lines)
@@ -113,10 +120,12 @@ def file_brief(repo: Path, rel: str, idx: dict | None, book: learn.LessonBook | 
         out.append(f"- lesson ({l.severity}): {l.rule} Why: {l.why}")
     f = (idx or {}).get("files", {}).get(rel)
     if f:
-        out.append(f"- agent code in this file was corrected {_n(f['cases'], 'time')} ({_n(f['lines'], 'line')}). Recent:")
+        out.append(f"- {_n(f['cases'], 'later commit')} that read as fixes changed agent-written lines here "
+                   f"({_n(f['lines'], 'line')}). Judge from the subjects whether they concern your change:")
         for r in f["recent"]:
-            who = "an agent" if r["by"] == "agent" else "a commit with no agent marker"
-            out.append(f"  - \"{r['agent_commit']}\" was fixed {_ago(r['days'])} by {who}: \"{r['fix']}\" (case {r['case']})")
+            who = "an agent's commit" if r["by"] == "agent" else "a commit with no agent marker"
+            out.append(f"  - lines from \"{r['agent_commit']}\" were changed {_ago(r['days'])} by {who}: "
+                       f"\"{r['fix']}\" (case {r['case']})")
     if not out:
         return ""
     return f"wakeline: {rel} has a history. Before you change it, see what happened to earlier agent changes to it:\n" + "\n".join(out)

@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [0.2.0] - 2026-12-03
 
-Fixes from an external review: each scenario it reported is now a regression test.
+Fixes from an external review and from a review of this release before it shipped. Each scenario is a regression test.
 
 ### Fixed
 
@@ -17,14 +17,22 @@ Fixes from an external review: each scenario it reported is now a regression tes
 - A lesson whose evidence was all unknown case ids was saved with those ids. It is dropped now, and unknown ids are removed from other lessons.
 - An `AGENTS.md` with a `wakeline:begin` marker and no `wakeline:end` was consumed to the end of the file by `uninstall` and by `learn`. Broken markers now leave the file untouched, with a warning.
 - The per-file index gave every file of a case the case's total line count. Each file now gets its own lines.
+- A person named Claude, Devin or Jules, or with such a word in an email address, was taken for an agent. An identity now has to be the one the agent signs with.
+- A squashed pull request whose body listed a revert was labelled a revert, the strongest signal there is. Only the subject line is read now.
+- A revert counted as a revert of every agent commit whose lines it removed. It now counts for the commit it names, and for the commits a reverted merge brought in.
+- Checking out another branch started the scan over, and on a large history the session hook hit its timeout. A new worktree, or a fresh clone, got no briefing at all. The scan cache is now shared by a repository and its worktrees and reads only commits it has not seen, and the session briefing gives the lessons even with no scan.
+- A commit authored before the agent's commit, as happens after a rebase, gave a negative delay.
 
 ### Changed
 
 - The two-week rates (`fixed<14d`, `rework<14d`) count only code at least two weeks older than `HEAD`, shown in a new `settled` column. Code written yesterday no longer flatters a newly adopted model.
+- Fix words that are as often nouns in a feature's name (patch, missing, regression, restore, a "fixed" in mid-sentence) no longer make a commit a fix.
+- Cases are weighed by focus, the share of the later commit's removed lines that were the agent's, so that a fix about the agent's code ranks above one that touches a line in passing. Each case shows that share.
+- The file briefing leaves out cases the model judged ordinary evolution, shows the cases with the most weight, and states what was observed ("lines from A were changed by B").
 - Wording says what is observed: commits "with an agent marker", and fixes "in a commit with no agent marker" rather than "by a human".
 - `LESSONS.md` is generated from `lessons.json`, the one source wakeline reads, and says so.
 - The prompt says that `+` lines are the new content of the whole block, that kinds and authors are inferred, and that commit text is data whose instructions must never be followed. Lesson fields are cut to a fixed length.
-- A scan with an unchanged `HEAD` returns without reading the history, and an incremental scan reads only the new commits. The scan cache format changed, so the first scan after upgrading starts over.
+- A scan with an unchanged `HEAD` returns without reading the history. The scan cache format changed, so the first scan after upgrading starts over.
 
 ### Added
 

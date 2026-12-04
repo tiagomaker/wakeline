@@ -29,6 +29,13 @@ class Case:
     paths: list[str]
     hunks: list[tuple[str, list[str], list[str]]] = field(default_factory=list)  # path, removed, added
     path_lines: dict[str, int] = field(default_factory=dict)  # the agent's lines changed, per file
+    later_removed: int = 0  # every line the later commit removed (0: the whole agent commit was reverted)
+
+    @property
+    def focus(self) -> float:
+        """Share of the lines the later commit removed that were this agent commit's. A fix that
+        removes 300 lines, one of them the agent's, is about something else."""
+        return min(1.0, self.lines / self.later_removed) if self.later_removed else 1.0
 
     @property
     def weight(self) -> float:
@@ -40,6 +47,7 @@ class Case:
             w *= 1.5
         elif self.delay_days > 30:
             w *= 0.4
+        w *= 0.5 + 2 * min(self.focus, 0.5)  # 0.5 for a passing touch, 1.5 when half the commit is about it
         return w * min(1.0 + self.lines / 40, 2.0)
 
 
@@ -86,6 +94,7 @@ def build(scan: Scan, max_change_days: float = 3, max_tweak_days: float = 30) ->
             paths=sorted({e.path for e in evs if e.path != "*"}) or o.files,
             hunks=hunks,
             path_lines=dict(path_lines),
+            later_removed=0 if reverted else first.later_removed,
         ))
     cases.sort(key=lambda c: -c.weight)
     return cases
@@ -97,7 +106,8 @@ def render(c: Case, max_hunks: int = 6) -> str:
         f"### case {c.id}\n"
         f"agent commit ({c.agent}{', ' + c.model if c.model else ''}): {c.origin_subject}\n"
         f"changed {c.delay_days:g} days later in {who}, classified {c.kind}: {c.later_subject}\n"
-        f"files: {', '.join(c.paths[:8])}{' ...' if len(c.paths) > 8 else ''}\n"
+        + (f"{c.lines} of the {c.later_removed} lines that commit removed were this agent commit's\n" if c.later_removed else "")
+        + f"files: {', '.join(c.paths[:8])}{' ...' if len(c.paths) > 8 else ''}\n"
     )
     body = []
     for path, removed, added in c.hunks[:max_hunks]:

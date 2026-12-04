@@ -42,10 +42,11 @@ see what happened to earlier agent changes to it:
   reopened_at is newer than the last reply; never close from a cached list.
   Why: the agent's job closed tickets customers had reopened; a person
   added the check 2 h later.
-- agent code in this file was corrected 8 times (97 lines). Recent:
-  - "feat: auto-close tickets after 48h without reply" was fixed 2 h later
-    by a commit with no agent marker: "fix: skip tickets a customer reopened"
-    (case a73f0d5-9c1e2b4)
+- 8 later commits that read as fixes changed agent-written lines here
+  (97 lines). Judge from the subjects whether they concern your change:
+  - lines from "feat: auto-close tickets after 48h without reply" were
+    changed 2 h later by a commit with no agent marker:
+    "fix: skip tickets a customer reopened" (case a73f0d5-9c1e2b4)
 """
 
 COLORS = {"b": "#f8fafc", "y": "#fbbf24", "r": "#f87171", "g": "#5eead4", "d": "#94a3b8"}

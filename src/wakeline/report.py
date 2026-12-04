@@ -50,7 +50,8 @@ def text_report(repo: Path, scan: Scan, color: bool | None = None) -> str:
     out += ["", _c("1", "By model", on), HEADER]
     out += [_row(m, b) for m, b in sorted(r.by_model.items(), key=lambda kv: -kv[1].lines)]
     out += ["",
-            "  fixed: share of the lines later removed by a commit whose message reads as a fix or a revert.",
+            "  fixed: share of the lines later removed by a commit whose subject reads as a fix or a revert. It is",
+            "  an upper bound on mistakes: a fix of something else that touches an agent line counts too.",
             "  settled: lines at least 14 days older than HEAD; the two 14-day rates count only these, so recent",
             "  code, which has had no time to be fixed, does not flatter a model. rework: removed for any reason.",
             "  An agent marker (Co-Authored-By and similar) says an agent took part in the commit, not that it",

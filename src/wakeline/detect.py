@@ -9,16 +9,34 @@ from .gitio import Commit
 
 # Trailers and markers that coding agents leave in commits.
 _COAUTHOR = re.compile(r"^co-authored-by:\s*(.+?)\s*<([^>]*)>\s*$", re.I | re.M)
-_AGENT_NAMES = [
-    ("claude", re.compile(r"\bclaude\b|anthropic", re.I)),
-    ("codex", re.compile(r"\bcodex\b|openai", re.I)),
-    ("copilot", re.compile(r"copilot", re.I)),
-    ("cursor", re.compile(r"\bcursor\b", re.I)),
-    ("aider", re.compile(r"\baider\b", re.I)),
-    ("gemini", re.compile(r"\bgemini\b|jules", re.I)),
-    ("devin", re.compile(r"\bdevin\b", re.I)),
-]
 _GENERATED = re.compile(r"generated with \[?(claude code|codex|cursor|aider|gemini)", re.I)
+_CLAUDE_NAME = re.compile(r"^claude(\s+code)?(\s*\[bot\])?$|^claude[\s-]+(opus|sonnet|haiku|fable|mythos|\d)", re.I)
+
+
+def _agent_of(name: str, email: str) -> str | None:
+    """The agent an identity belongs to. Claude, Devin and Jules are also people's names, and an
+    address can contain any word, so a name alone is not enough: the identity must look like the
+    one the agent really signs with (its domain, its bot account, or its name with a model)."""
+    n, e = name.strip().lower(), email.strip().lower()
+    local, _, domain = e.rpartition("@")
+    bot = "[bot]" in e or "noreply" in e or not e
+    if domain.endswith("anthropic.com") or "claude[bot]" in local or (_CLAUDE_NAME.search(n) and (n != "claude" or bot)):
+        return "claude"
+    if re.search(r"\bcodex\b", n) or domain == "openai.com" or n.startswith(("gpt-", "chatgpt")):
+        return "codex"
+    if "copilot" in n or "copilot" in local:
+        return "copilot"
+    if domain == "cursor.com" or "cursoragent" in local or n in ("cursor", "cursor agent", "cursoragent"):
+        return "cursor"
+    if re.search(r"\baider\b", n) or domain == "aider.chat":
+        return "aider"
+    if re.search(r"\bgemini\b", n) or "google-labs-jules" in n + local:
+        return "gemini"
+    if "devin-ai" in n + local or re.search(r"^devin\s+ai\b", n):
+        return "devin"
+    return None
+
+
 # Most specific first: "Codex GPT-6" names the model GPT-6, not "Codex".
 _MODELS = [
     re.compile(r"claude\s+(?:opus|sonnet|haiku|fable|mythos)\s*[\d.]+", re.I),
@@ -47,24 +65,19 @@ class Authorship:
 
 
 def authorship(c: Commit) -> Authorship:
-    candidates: list[str] = []
-    for name, email in _COAUTHOR.findall(c.message):
-        candidates.append(f"{name} {email}")
+    identities = [(name, email) for name, email in _COAUTHOR.findall(c.message)]
     g = _GENERATED.search(c.message)
     if g:
-        candidates.append(g.group(1))
-    # Agents that commit under their own identity (aider, bots).
-    if re.search(r"\(aider\)|\[bot\]|copilot|codex|claude", c.author, re.I):
-        candidates.append(f"{c.author} {c.email}")
-    if "noreply@anthropic.com" in c.email:
-        candidates.append("claude")
-    for text in candidates:
+        identities.append((g.group(1), ""))
+    identities.append((c.author, c.email))  # agents that commit under their own identity
+    for name, email in identities:
+        text = f"{name} {email}"
         if _AUTOMATION.search(text):
             continue
-        for agent, pat in _AGENT_NAMES:
-            if pat.search(text):
-                model = _model(text)
-                return Authorship(agent, _title(model) if model else None)
+        agent = _agent_of(name, email)
+        if agent:
+            model = _model(text)
+            return Authorship(agent, _title(model) if model else None)
     return Authorship(None, None)
 
 
@@ -77,21 +90,26 @@ def _title(model: str) -> str:
 # Kinds of later change, strongest signal first.
 REVERT, FIX, TWEAK, CHANGE = "revert", "fix", "tweak", "change"
 
-_REVERT = re.compile(r"^revert\b|this reverts commit|\breverte\b|\bdesfaz", re.I | re.M)
+# Only the subject says what a commit is. A squashed pull request lists the commits it merged
+# in its body, reverts of its own drafts included, and that does not make it a revert.
+_REVERT = re.compile(r"^\W*(revert\w*|desfaz\w*)\b", re.I)
+# Words that say a defect was corrected. Words that are just as often plain nouns in a feature's
+# name ("patch method", "missing translations", "regression tests", "Fixed Ratio", "restore screen")
+# were tried and labelled too many ordinary commits as fixes.
+_FIX_START = re.compile(r"^\W*(fix(es|ed)?|hot-?fix(es)?|bug-?fix(es)?)\b", re.I)
 _FIX = re.compile(
-    r"\b(fix(es|ed)?|hot-?fix|bug|bugfix|broken|crash|regress\w*|wrong|incorrect|typo|"
-    r"oops|patch|repair|restore|missing|forgot|"
-    r"corrig\w*|corre[çc][ãa]o|conserta\w*|arruma\w*|erro|falha\w*|quebra\w*|bug)\b",
+    r"\b(fix(es)?|hot-?fix|bug-?fix|bug(?!-\d)|broken|crash\w*|incorrect|typo|oops|repair\w*|forgot\w*|"
+    r"corrig\w*|corre[çc][ãa]o|conserta\w*|arruma\w*|erro|falha\w*|quebrad\w*)\b",
     re.I,
 )
 _TWEAK = re.compile(r"\b(adjust\w*|tweak\w*|ajust\w*|refin\w*|polish\w*|clean ?up|cleanup|limpa\w*)\b", re.I)
 
 
 def change_kind(c: Commit) -> str:
-    if _REVERT.search(c.message):
-        return REVERT
     subject = c.subject
-    if re.match(r"^(fix|hotfix|bugfix)(\(.+?\))?!?:", subject, re.I) or _FIX.search(subject):
+    if _REVERT.search(subject):
+        return REVERT
+    if _FIX_START.search(subject) or _FIX.search(subject):
         return FIX
     if _TWEAK.search(subject):
         return TWEAK

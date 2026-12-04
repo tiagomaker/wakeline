@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, cases, context, gitio, learn, mine, stats
+from . import __version__, cases, context, gitio, learn, mine
 
 PROTOCOL = "2025-06-18"
 

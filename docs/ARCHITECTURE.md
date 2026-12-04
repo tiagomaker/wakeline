@@ -43,7 +43,9 @@ wakeline has no server and no database. Everything it knows is rebuilt from git.
 
 ## Recognising agent commits
 
-A commit belongs to an agent when its message has a `Co-Authored-By` trailer or a "Generated with" line naming Claude, Codex, Copilot, Cursor, Aider, Gemini or Devin, or when the agent committed under its own identity (`(aider)`, `noreply@anthropic.com`). The model is taken from the same trailer, most specific pattern first, so `Codex GPT-6` gives `GPT-6`.
+A commit belongs to an agent when its message has a `Co-Authored-By` trailer or a "Generated with" line from Claude, Codex, Copilot, Cursor, Aider, Gemini or Devin, or when the agent committed under its own identity. The model is taken from the same trailer, most specific pattern first, so `Codex GPT-6` gives `GPT-6`.
+
+A name alone is not enough. Claude, Devin and Jules are also people's names, and an email address can contain any word. The identity has to look like the one the agent really signs with: its domain (`noreply@anthropic.com`, `@openai.com`, `@cursor.com`, `@aider.chat`), its bot account (`devin-ai-integration[bot]`, `google-labs-jules[bot]`), or its name followed by a model (`Claude Opus 5.5`). `Claude Dupont <claude@example.com>` is a person.
 
 These are left out:
 
@@ -64,18 +66,27 @@ For each later non-merge commit `C` with parent `P`:
 
 Lines are identified by `(file in A, line number in A)` from the measurement to the numbers. That is what keeps two promises: the corrected lines are always a subset of the measured ones, and a line changed by several commits, or fixed on two branches and merged, counts once.
 
-`git revert` commits name their target ("This reverts commit ..."), and wakeline records them as explicit reverts of the whole agent commit.
+`git revert` commits name their target ("This reverts commit ..."), and wakeline records them as explicit reverts of the whole agent commit. A revert counts as a revert only for what it names: that commit, or, when it names a merge, the commits the merge brought in. Lines of other agent commits that a revert happens to remove are an ordinary change.
 
 ## Classifying the later change
 
 | Kind | Recognised by | Weight |
 | --- | --- | --- |
-| `revert` | `Revert ...`, "This reverts commit", `reverte`, `desfaz` | 3.0 |
-| `fix` | `fix:` and similar prefixes, or words like fix, bug, broken, regression, wrong, typo, corrige, conserta, erro | 2.0 |
+| `revert` | a subject that starts with `Revert`, `reverte` or `desfaz` | 3.0 |
+| `fix` | a subject that starts with `fix`, `fixes`, `fixed`, `hotfix` or `bugfix` (also as `fix:`, `fix(scope):`, `[FIX]`), or that contains fix, fixes, bug, broken, crash, incorrect, typo, repair, corrige, conserta, arruma, erro, falha | 2.0 |
 | `tweak` | adjust, tweak, refine, polish, cleanup, ajusta, limpa | 1.0 |
 | `change` | anything else | 0.6 |
 
-The kind is inferred from the message, not observed. The weight is then multiplied by 1.5 when the later commit has no agent marker (most likely a person's work), by 1.5 when it came within two days, and by 0.4 when it came more than 30 days later. Larger changes count more, up to a factor of 2.
+The kind is inferred from the subject line, not observed. The body is not read: a squashed pull request lists the commits it merged there, reverts of its own drafts included. Words that are as often plain nouns in a feature's name (patch, missing, regression, restore, "Fixed Ratio") are not fix words; in the repositories checked they labelled ordinary commits as fixes.
+
+The weight is then multiplied:
+
+- by 1.5 when the later commit has no agent marker (most likely a person's work);
+- by 1.5 when it came within two days, and by 0.4 when it came more than 30 days later;
+- by 0.5 to 1.5 for **focus**, the share of the lines the later commit removed that were this agent commit's. A fix that removes 300 lines, one of them the agent's, is about something else. A fix whose removed lines are mostly the agent's is about the agent's code;
+- by up to 2 for larger changes.
+
+Focus matters because of how fixes land in a busy repository. In a sample of 25 cases from one large repository, read by hand, every case that clearly corrected the agent's code had a focus of 0.38 or more, and no case below 0.3 did.
 
 ## From events to cases
 
@@ -120,9 +131,9 @@ Hooks never raise. Any error goes to standard error and the agent carries on. Se
 
 **`~/.cache/wakeline/repos/<name>-<hash>/scan.json`**: the schema version, the scanned `head`, the processed commits, the paths holding agent lines, the agent commits (agent, model, time, subject, lines added, files), the skipped bulk commits, and the events.
 
-**`index.json`**: the headline numbers and, for each file, the number of corrections, the agent lines corrected in that file and the three most recent corrections.
+**`index.json`** (one per checkout): the headline numbers and, for each file, the number of fix and revert cases, the agent lines they changed in that file and the three cases with the most weight. Cases the model read and judged ordinary evolution (`noise_cases`) are left out.
 
-The scan also keeps, for each agent commit, the measured line ranges per file, and for each event the agent commit's file name and line numbers (`origin_path`, `origin_lines`). `head_time` is the commit time of `HEAD`: the two-week rates count only agent commits at least 14 days older, so that every line counted had the full window to be fixed.
+The scan also keeps, for each agent commit, the measured line ranges per file, and for each event the agent commit's file name and line numbers (`origin_path`, `origin_lines`). Each event also records how many lines the later commit removed in all (`later_removed`), for the focus. `tips` lists the heads scanned so far. `head_time` is the time of `HEAD`: the two-week rates count only agent commits at least 14 days older, so that every line counted had the full window to be fixed.
 
 **`.wakeline/lessons.json`**:
 
@@ -153,7 +164,9 @@ The scan also keeps, for each agent commit, the measured line ranges per file, a
 
 ## Performance
 
-A scan whose cached `HEAD` matches the current one returns without reading the history. Otherwise, if the cached `HEAD` is an ancestor of the current one, only the new commits are read; if not, the scan starts over.
+The cache holds facts about commits: what an agent commit added, and which agent lines a later commit removed. A commit's facts are the same on every branch, so the cache is shared by a repository and all its worktrees, and it remembers the heads it has scanned. A scan reads only the commits no earlier scan has seen, and answers with the part of the cache that `HEAD` can reach. Switching branches, rebasing or opening a new worktree costs the new commits, not the history. A scan whose cached `HEAD` matches the current one, with nothing from other branches in the cache, returns without reading the history at all.
+
+On a history of 9,774 commits, where the first scan took 68 s: a branch 400 commits back with one new commit took 1 s, and the session hook in a brand-new worktree took 1.1 s.
 
 A scan makes one cheap pass over file names (`git log --name-status`) to pick out the commits that can touch agent lines. Only those are diffed and blamed, and that work runs on a thread pool. Bulk commits are dropped before their diff is computed.
 
@@ -163,7 +176,7 @@ A scan makes one cheap pass over file names (`git log --name-status`) to pick ou
 | 5,400 commits | about 10 s |
 | 7,900 commits | about 64 s |
 
-Hooks read only `index.json` and `lessons.json`, about 40 ms per call. At session start, a scan of new commits runs first if HEAD moved, unless there are more than 300 of them.
+Hooks read only `index.json` and `lessons.json`, about 40 ms per call. At session start, a scan of new commits runs first if HEAD moved, unless there are more than 300 of them. The lessons are files in the repository, so the session briefing gives them even where nothing has been scanned yet, such as a fresh clone.
 
 ## Design decisions
 

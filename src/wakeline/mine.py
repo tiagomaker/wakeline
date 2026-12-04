@@ -17,9 +17,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import gitio
-from .detect import REVERT, authorship, change_kind, is_noise
+from .detect import CHANGE, REVERT, authorship, change_kind, is_noise
 
-SCHEMA = 3
+SCHEMA = 4
+MAX_TIPS = 40  # heads remembered, so that switching branches only reads what is new
 SNIPPET = 14  # lines of code kept per side of an event
 # An agent commit this large is an import (a mirror, a scaffold, an initial dump), not authored code.
 BULK_FILES, BULK_LINES = 200, 30000
@@ -61,6 +62,7 @@ class Event:
     # numbers there. Two branches that fix the same line give the same ids, so it counts once.
     origin_path: str = ""
     origin_lines: list[int] = field(default_factory=list)
+    later_removed: int = 0  # every line the later commit removed: how much of it was about this origin
 
     def line_ids(self) -> set[tuple[str, int]]:
         return {(self.origin_path, n) for n in self.origin_lines}
@@ -70,10 +72,11 @@ class Event:
 class Scan:
     schema: int = SCHEMA
     head: str | None = None
-    head_time: int = 0  # commit time of head: how long the newest agent code has been observed
+    head_time: int = 0  # time of head: how long the newest agent code has been observed
     scanned_at: int = 0
     total_commits: int = 0
     processed: list[str] = field(default_factory=list)
+    tips: list[str] = field(default_factory=list)  # heads scanned so far; `processed` holds their histories
     ai_paths: list[str] = field(default_factory=list)
     ai_commits: dict[str, AICommit] = field(default_factory=dict)
     skipped: dict[str, str] = field(default_factory=dict)  # agent commits left out, and why
@@ -85,7 +88,8 @@ class Scan:
 
     @classmethod
     def from_json(cls, d: dict) -> "Scan":
-        s = cls(**{k: v for k, v in d.items() if k not in ("ai_commits", "events")})
+        names = set(cls.__dataclass_fields__) - {"ai_commits", "events"}
+        s = cls(**{k: v for k, v in d.items() if k in names})
         s.ai_commits = {k: AICommit(**v) for k, v in d.get("ai_commits", {}).items()}
         s.events = [Event(**e) for e in d.get("events", [])]
         return s
@@ -104,7 +108,8 @@ def cache_dir(repo: Path) -> Path:
 
 
 def cache_path(repo: Path) -> Path:
-    return cache_dir(repo) / "scan.json"
+    """One scan for the repository and all its worktrees: commits are the same wherever they are checked out."""
+    return cache_dir(gitio.shared_root(repo)) / "scan.json"
 
 
 def load(repo: Path) -> Scan | None:
@@ -123,7 +128,7 @@ def load(repo: Path) -> Scan | None:
 def save(repo: Path, scan: Scan) -> None:
     p = cache_path(repo)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_suffix(f".{os.getpid()}.tmp")  # two worktrees may scan at once
     tmp.write_text(json.dumps(scan.to_json(), ensure_ascii=False), encoding="utf-8")
     tmp.replace(p)
 
@@ -135,32 +140,73 @@ def _clip(lines: list[str]) -> list[str]:
     return out
 
 
+def _known(s: Scan) -> list[str]:
+    return [f"^{t}" for t in (s.tips or ([s.head] if s.head else []))]
+
+
+def pending(repo: Path, head: str | None) -> int:
+    """How many commits a scan would have to read now."""
+    if not head:
+        return 0
+    s = load(repo)
+    return gitio.count_commits(repo, head, *(_known(s) if s else []))
+
+
 def scan(repo: Path, full: bool = False, progress=None, workers: int | None = None) -> Scan:
-    """Scan the repository, reusing the previous scan when history only grew."""
+    """What happened to agent code in the history of HEAD.
+
+    The cache holds facts about commits (what an agent commit added, which agent lines a later
+    commit removed), and a commit's facts are the same on every branch. So a scan reads only the
+    commits no earlier scan has seen, whichever branch or worktree asks, and the answer is the
+    part of the cache that HEAD can reach.
+    """
     repo = gitio.repo_root(repo)
     head = gitio.head(repo)
-    prev = None if full else load(repo)
-    if prev and prev.head == head:
-        return prev  # nothing new: no need to read the history at all
-    if prev and prev.head and not (head and gitio.is_ancestor(repo, prev.head, head)):
-        prev = None  # history was rewritten, or another branch is checked out: start over
-
-    s = prev or Scan()
-    done = set(s.processed)
+    s = None if full else load(repo)
+    if s and s.head == head and len(s.processed) == s.total_commits:
+        return s  # nothing new, and nothing from other branches to leave out
+    s = s or Scan()
     if not head:
-        todo = []
-    elif prev and prev.head:
-        todo = [c for c in gitio.commits(repo, head, f"^{prev.head}") if c.sha not in done]
-    else:
-        todo = gitio.commits(repo, head)
-    by_sha = {c.sha: c for c in todo}
-    if not todo:
-        s.head = head
         return s
-    touched = gitio.touched_files(repo, [head] + ([f"^{prev.head}"] if prev and prev.head else []))
+    if head not in s.tips:
+        done = set(s.processed)
+        todo = [c for c in gitio.commits(repo, head, *_known(s)) if c.sha not in done]
+        if todo:
+            _process(repo, s, todo, gitio.touched_files(repo, [head, *_known(s)]), progress, workers)
+        s.tips = ([head] + s.tips)[:MAX_TIPS]
+    elif s.head == head:
+        return _view(repo, s, head)
+    s.head = head
+    s.head_time = gitio.author_time(repo, head)
+    s.total_commits = gitio.count_commits(repo, head)
+    s.scanned_at = int(_time.time())
+    if len(s.processed) > 2 * s.total_commits + 1000:
+        s = _view(repo, s, head)  # branches long gone: keep what HEAD reaches
+        s.tips = [head]
+    save(repo, s)
+    return _view(repo, s, head)
+
+
+def _view(repo: Path, s: Scan, head: str) -> Scan:
+    """The part of the cache that `head` can reach."""
+    if len(s.processed) == s.total_commits:
+        return s
+    reach = set(gitio.rev_list(repo, head))
+    return Scan(
+        head=head, head_time=s.head_time, scanned_at=s.scanned_at, total_commits=s.total_commits,
+        processed=[sha for sha in s.processed if sha in reach], tips=s.tips, ai_paths=s.ai_paths,
+        ai_commits={k: v for k, v in s.ai_commits.items() if k in reach},
+        skipped={k: v for k, v in s.skipped.items() if k in reach},
+        events=[e for e in s.events if e.later in reach and e.origin in reach],
+    )
+
+
+def _process(repo: Path, s: Scan, todo: list[gitio.Commit], touched: dict, progress, workers: int | None) -> None:
+    by_sha = {c.sha: c for c in todo}
 
     # 1. A cheap chronological pass over file names: which commits are agents', which paths
-    #    hold agent lines (following renames), and which later commits touch those paths.
+    #    hold agent lines (following renames), and which later commits touch those paths. Paths
+    #    from other branches only make this filter let more commits through; blame decides.
     ai_paths = set(s.ai_paths)
     authors = {}
     candidates = []  # later commits that may rewrite agent lines
@@ -237,12 +283,6 @@ def scan(repo: Path, full: bool = False, progress=None, workers: int | None = No
 
     s.processed.extend(c.sha for c in todo)
     s.ai_paths = sorted(ai_paths)
-    s.head = head
-    s.head_time = by_sha[head].time if head in by_sha else gitio.commit_time(repo, head)
-    s.total_commits = gitio.count_commits(repo, head)
-    s.scanned_at = int(_time.time())
-    save(repo, s)
-    return s
 
 
 class _Measured:
@@ -265,21 +305,42 @@ class _Measured:
         return i >= 0 and line < ends[i]
 
 
+def _revert_covers(repo: Path, targets: list[str], origin: str) -> bool:
+    """Whether a revert of `targets` undoes `origin`: it is one of them, or a reverted merge brought it in."""
+    for t in targets:
+        if t == origin or (gitio.is_ancestor(repo, origin, t) and not gitio.is_ancestor(repo, origin, f"{t}^1")):
+            return True
+    return False
+
+
 def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: set[str], agent: str | None,
            measured: _Measured) -> list[Event]:
     kind = change_kind(c)
     events: list[Event] = []
+    removed_total = sum(h.old_count for fd in diff if not fd.binary and not is_noise(fd.old_path or fd.new_path)
+                        for h in fd.hunks)
 
     # `git revert` names its target: the whole commit was undone.
-    explicit = {t for t in gitio.reverted_shas(c.message)}
+    named = gitio.reverted_shas(c.message)
     reverted = set()
-    for short in explicit:
+    for short in named:
         target = next((sha for sha in s.ai_commits if sha.startswith(short)), None)
         if target:
             o = s.ai_commits[target]
             reverted.add(target)
             events.append(Event(target, c.sha, "*", o.lines_added, REVERT, agent, c.subject,
-                                c.time - o.time, explicit_revert=True))
+                                max(0, c.time - o.time), explicit_revert=True, later_removed=removed_total))
+    # A revert undoes the commit it names. Lines of other agent commits that it happens to
+    # remove were not reverted: for them it is an ordinary change.
+    targets = [t for t in (gitio.resolve(repo, short) for short in named) if t] if kind == REVERT else []
+    kinds: dict[str, str] = {}
+
+    def kind_of(origin: str) -> str:
+        if kind != REVERT or not targets:
+            return kind
+        if origin not in kinds:
+            kinds[origin] = REVERT if _revert_covers(repo, targets, origin) else CHANGE
+        return kinds[origin]
 
     for fd in diff:
         path = fd.old_path
@@ -304,9 +365,9 @@ def _trace(repo: Path, c: gitio.Commit, parent: str, diff, s: Scan, ai_paths: se
                 removed = [h.removed[k] for k, b in enumerate(owners)
                            if b and b[:2] == (origin, origin_path) and k < len(h.removed)]
                 events.append(Event(
-                    origin, c.sha, path, len(lines), kind, agent, c.subject,
-                    c.time - s.ai_commits[origin].time,
+                    origin, c.sha, path, len(lines), kind_of(origin), agent, c.subject,
+                    max(0, c.time - s.ai_commits[origin].time),  # author dates: a rebase can put them out of order
                     _clip(removed), _clip(h.added),
-                    origin_path=origin_path, origin_lines=lines,
+                    origin_path=origin_path, origin_lines=lines, later_removed=removed_total,
                 ))
     return events

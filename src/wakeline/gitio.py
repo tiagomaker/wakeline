@@ -54,7 +54,7 @@ class Commit:
 def commits(repo: Path, *revs: str) -> list[Commit]:
     """All commits reachable from the revisions (default HEAD; `^X` excludes X's history), oldest first."""
     fmt = FIELD.join(["%H", "%P", "%an", "%ae", "%at", "%B"]) + RECORD
-    out = git(repo, "log", "--reverse", f"--format={fmt}", *(revs or ("HEAD",)))
+    out = git(repo, "log", "--reverse", "--topo-order", "--ignore-missing", f"--format={fmt}", *(revs or ("HEAD",)))
     result = []
     for rec in out.split(RECORD):
         rec = rec.strip("\n")
@@ -139,7 +139,7 @@ def commit_diff(repo: Path, sha: str, parent: str | None = None) -> list[FileDif
 
 def touched_files(repo: Path, rev_args: list[str]) -> dict[str, list[tuple[str | None, str | None]]]:
     """For each non-merge commit in range: the (old path, new path) pairs it touched. One cheap git call."""
-    out = git(repo, "log", "--no-merges", "-M", "--name-status", "--format=@%H", *rev_args)
+    out = git(repo, "log", "--no-merges", "-M", "--name-status", "--ignore-missing", "--format=@%H", *rev_args)
     result: dict[str, list[tuple[str | None, str | None]]] = {}
     cur: list | None = None
     for line in out.split("\n"):
@@ -199,12 +199,29 @@ def is_ancestor(repo: Path, older: str, newer: str) -> bool:
                           capture_output=True).returncode == 0
 
 
-def count_commits(repo: Path, rev: str) -> int:
-    return int(git(repo, "rev-list", "--count", rev, check=False).strip() or 0)
+def count_commits(repo: Path, *revs: str) -> int:
+    return int(git(repo, "rev-list", "--count", "--ignore-missing", *revs, check=False).strip() or 0)
 
 
-def commit_time(repo: Path, rev: str) -> int:
-    return int(git(repo, "log", "-1", "--format=%ct", rev, check=False).strip() or 0)
+def rev_list(repo: Path, *revs: str) -> list[str]:
+    return git(repo, "rev-list", "--ignore-missing", *revs, check=False).split()
+
+
+def resolve(repo: Path, rev: str) -> str | None:
+    return git(repo, "rev-parse", "--verify", "-q", f"{rev}^{{commit}}", check=False).strip() or None
+
+
+def author_time(repo: Path, rev: str) -> int:
+    return int(git(repo, "log", "-1", "--format=%at", rev, check=False).strip() or 0)
+
+
+def shared_root(repo: Path) -> Path:
+    """The main checkout a worktree belongs to (the repository itself when it is not a worktree)."""
+    common = git(repo, "rev-parse", "--git-common-dir", check=False).strip()
+    if not common:
+        return repo
+    p = (repo / common).resolve()
+    return p.parent if p.name == ".git" else p
 
 
 def file_count_lines(repo: Path, rev: str, path: str) -> int:
