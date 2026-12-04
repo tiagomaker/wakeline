@@ -16,11 +16,9 @@
 
 ## Overview
 
-```
-git log ──► scan ──► events ──► cases ──► learn ──► lessons.json / LESSONS.md / AGENTS.md
-                       │                                │
-                       └──► stats (report, survey)      └──► index ──► hooks, MCP server
-```
+<p align="center">
+  <img src="assets/modules.svg" width="900" alt="wakeline modules. gitio.py, detect.py and mine.py scan the git history. The scan feeds the numbers in stats.py and report.py and the cases in cases.py. learn.py turns cases into lessons. context.py builds the briefings from the numbers, the cases and the lessons, and hooks.py and mcp.py deliver them. agents_md.py writes the lessons into AGENTS.md.">
+</p>
 
 wakeline has no server and no database. Everything it knows is rebuilt from git. The only state is a cache under `~/.cache/wakeline`, plus the lessons, which live in the repository so they can be reviewed and committed.
 

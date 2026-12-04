@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="290" viewBox="0 0 980 290" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Two samples of cases read by hand. Of 15 cases labelled fix and picked at random, 3 correct the agent's code, 2 are borderline and 10 fix something else and touch an agent line on the way. Of 10 picked from the cases wakeline learn sends to the model first, 5 correct the agent's code and 5 are borderline.">
+  <style>
+    .k1{fill:#0f766e;stroke:#0f766e;stroke-width:1.5}
+    .k2{fill:#ccfbf1;stroke:#14b8a6;stroke-width:1.5}
+    .k3{fill:#f8fafc;stroke:#cbd5e1;stroke-width:1.5}
+    .h{font-size:15px;font-weight:600;fill:#0f172a}
+    .l{font-size:13px;font-weight:600;fill:#0f172a}
+    .s{font-size:12px;fill:#475569}
+    .n{font-weight:700;fill:#0f172a}
+    .f{font-size:11.5px;fill:#475569}
+  </style>
+  <rect width="980" height="290" fill="#ffffff"/>
+  <text class="h" x="20" y="30">Does a case labelled fix correct the agent's code? Two samples, read by hand</text>
+  <text class="l" x="20" y="66">15 cases labelled fix, picked at random</text>
+  <rect class="k1" x="20" y="78" width="32" height="32" rx="6"/>
+  <rect class="k1" x="58" y="78" width="32" height="32" rx="6"/>
+  <rect class="k1" x="96" y="78" width="32" height="32" rx="6"/>
+  <rect class="k2" x="134" y="78" width="32" height="32" rx="6"/>
+  <rect class="k2" x="172" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="210" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="248" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="286" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="324" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="362" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="400" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="438" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="476" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="514" y="78" width="32" height="32" rx="6"/>
+  <rect class="k3" x="552" y="78" width="32" height="32" rx="6"/>
+  <rect class="k1" x="20" y="123" width="12" height="12" rx="3"/>
+  <text class="s" x="38" y="134"><tspan class="n">3</tspan> correct the agent's code</text>
+  <rect class="k2" x="227" y="123" width="12" height="12" rx="3"/>
+  <text class="s" x="245" y="134"><tspan class="n">2</tspan> borderline</text>
+  <rect class="k3" x="346" y="123" width="12" height="12" rx="3"/>
+  <text class="s" x="364" y="134"><tspan class="n">10</tspan> fix something else and touch an agent line on the way</text>
+  <text class="l" x="20" y="178">10 picked from the cases wakeline learn sends to the model first</text>
+  <rect class="k1" x="20" y="190" width="32" height="32" rx="6"/>
+  <rect class="k1" x="58" y="190" width="32" height="32" rx="6"/>
+  <rect class="k1" x="96" y="190" width="32" height="32" rx="6"/>
+  <rect class="k1" x="134" y="190" width="32" height="32" rx="6"/>
+  <rect class="k1" x="172" y="190" width="32" height="32" rx="6"/>
+  <rect class="k2" x="210" y="190" width="32" height="32" rx="6"/>
+  <rect class="k2" x="248" y="190" width="32" height="32" rx="6"/>
+  <rect class="k2" x="286" y="190" width="32" height="32" rx="6"/>
+  <rect class="k2" x="324" y="190" width="32" height="32" rx="6"/>
+  <rect class="k2" x="362" y="190" width="32" height="32" rx="6"/>
+  <rect class="k1" x="20" y="235" width="12" height="12" rx="3"/>
+  <text class="s" x="38" y="246"><tspan class="n">5</tspan> correct the agent's code</text>
+  <rect class="k2" x="227" y="235" width="12" height="12" rx="3"/>
+  <text class="s" x="245" y="246"><tspan class="n">5</tspan> borderline</text>
+  <text class="f" x="20" y="274">Each square is one case, all from one repository with many contributors. The reader knew how each sample was chosen: a first look, not a measurement.</text>
+</svg>

@@ -217,6 +217,10 @@ wakeline was run on more than 20 repositories of very different sizes, from a fe
 | **Classification.** Does a case labelled `fix` really fix a mistake in the agent's code? | Sampled, not yet measured properly. Of 15 random `fix` cases from one large repository with many contributors, read by hand, 3 clearly corrected the agent's code, 2 were borderline and 10 fixed something else and touched an agent line on the way. Of 10 sampled from the cases `learn` sends first, 5 were clear and 5 borderline. The reader knew how the cases were chosen, so this is a first look. The model then sets aside 40% to 60% of what it reads as ordinary evolution. |
 | **Lessons.** Would a maintainer accept a lesson for the next agent? | Spot-checked against the diffs they cite, not yet measured. `wakeline forget` records every rejection, so acceptance can be counted. |
 
+<p align="center">
+  <img src="docs/assets/samples.svg" width="900" alt="Two samples of cases read by hand. Of 15 cases labelled fix and picked at random, 3 correct the agent's code, 2 are borderline and 10 fix something else and touch an agent line on the way. Of 10 picked from the cases wakeline learn sends to the model first, 5 correct the agent's code and 5 are borderline.">
+</p>
+
 Speed: a history of 7,923 commits is scanned in about a minute on a laptop. Later scans read only the commits no scan has seen, on any branch or worktree, and a scan with nothing new returns without reading the history.
 
 ## Privacy
