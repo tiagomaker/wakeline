@@ -56,6 +56,10 @@ An agent ships a feature and the session ends. Two hours later someone commits `
 
 The consequences are already in git. Agent commits carry `Co-Authored-By` trailers, and the history records which of those lines were later fixed, reverted or rewritten, by whom and how soon. wakeline reads that record and hands what it learns back to the agent.
 
+<p align="center">
+  <img src="docs/assets/loop.svg" width="900" alt="Without wakeline, an agent writes code, the session ends, someone fixes the code later, and the next session starts from zero. With wakeline, the fix is traced in git, turned into a lesson that cites the commits, and given to the agent in the next session before it edits that file.">
+</p>
+
 ## What wakeline does
 
 | Feature | Description |
@@ -70,7 +74,7 @@ The consequences are already in git. Agent commits carry `Co-Authored-By` traile
 | **AGENTS.md block** | A short list of lessons that Codex, and any other agent that reads `AGENTS.md`, picks up at session start. |
 | **Your subscription** | Lessons are written with the Claude Code or Codex you already use. An API key is optional. |
 
-Everything except writing lessons runs offline and uses only the Python standard library. Scans are incremental and cached outside the repository.
+Everything except writing lessons runs offline and uses only the Python standard library. Scans are incremental, shared by a repository's branches and worktrees, and cached outside the repository.
 
 ## Install
 
@@ -175,6 +179,12 @@ What comes back is checked before it is saved:
 4. **Learn.** The strongest cases go to the model with a structured-output schema. Cases that only show the code evolving are listed as noise and produce no lesson.
 5. **Deliver.** Hooks and the MCP server read a small per-file index, so each call takes about 40 ms.
 
+<p align="center">
+  <img src="docs/assets/run.svg" width="900" alt="One real run of wakeline: a history of 9,774 commits holds 3,367 agent commits, which give 4,764 cases; the model read the 60 strongest and wrote 21 lessons from 31 of them, setting 29 aside as ordinary evolution.">
+</p>
+
+<p align="center"><sub>Real numbers from one repository with many contributors: <code>wakeline learn --max-cases 60</code> with Claude Code, 115 s, $0.99 at API list prices.</sub></p>
+
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the modules, data formats and performance notes.
 
 ## What the numbers mean
@@ -190,7 +200,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the modules, data formats a
 
 Lines are counted by identity: a line counts once however many commits, or branches, changed it, and only the lines that were measured can count as fixed.
 
-**fixed** is an upper bound on mistakes. A commit that fixes something else and touches an agent line on the way counts too, and in a busy repository that is the common case (see [Accuracy](#accuracy)). The lessons, not this column, are where a model separates the two. The two-week rates leave out code younger than two weeks, which has had no time to be fixed. Without that, a model adopted last week would look better just for being new.
+**fixed** is an upper bound on mistakes. A commit that fixes something else and touches an agent line on the way counts too, and in a busy repository that is the common case (see [Accuracy](#accuracy)). The lessons, not this column, are where a model separates the two.
+
+The two-week rates leave out code younger than two weeks, which has had no time to be fixed. Without that, a model adopted last week would look better just for being new.
 
 > [!NOTE]
 > These are three inferences, not one fact. git shows **which commit** wrote a line. A trailer shows that **an agent took part** in that commit, not that it wrote every line: in a commit that mixes your work and the agent's, all of it is counted as the agent's. And the later commit's message only **suggests its intent**. Compare models with care: they may have been given different kinds of work, and the `commits` and `settled` columns show how small a sample is.
@@ -202,7 +214,7 @@ wakeline was run on more than 20 repositories of very different sizes, from a fe
 | Question | Status |
 | --- | --- |
 | **Attribution.** Did the agent's commit really write the lines wakeline says it did? | Measured. For a random sample of 200 events across 8 repositories, `git show` of the agent's commit was compared with the lines wakeline attributed to it. 199 matched; the exception was a long HTML line whose whitespace was handled differently. |
-| **Classification.** Does a case labelled `fix` really fix a mistake in the agent's code? | Sampled, not yet measured properly. In 15 random `fix` cases from one large repository with many contributors, read by hand, 3 clearly corrected the agent's code, 2 were borderline and 10 were fixes of something else that touched an agent line. Among the cases `learn` sends first, a sample of 10 had 5 clear and 5 borderline. The reader knew how the cases were chosen, so treat both as a first look. When the engine was Claude, it judged 40% to 60% of the cases to be ordinary evolution and wrote no lesson from them. |
+| **Classification.** Does a case labelled `fix` really fix a mistake in the agent's code? | Sampled, not yet measured properly. Of 15 random `fix` cases from one large repository with many contributors, read by hand, 3 clearly corrected the agent's code, 2 were borderline and 10 fixed something else and touched an agent line on the way. Of 10 sampled from the cases `learn` sends first, 5 were clear and 5 borderline. The reader knew how the cases were chosen, so this is a first look. The model then sets aside 40% to 60% of what it reads as ordinary evolution. |
 | **Lessons.** Would a maintainer accept a lesson for the next agent? | Spot-checked against the diffs they cite, not yet measured. `wakeline forget` records every rejection, so acceptance can be counted. |
 
 Speed: a history of 7,923 commits is scanned in about a minute on a laptop. Later scans read only the commits no scan has seen, on any branch or worktree, and a scan with nothing new returns without reading the history.

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="188" viewBox="0 0 980 188" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="One real run of wakeline: a history of 9,774 commits holds 3,367 agent commits, which give 4,764 cases; the model read the 60 strongest and wrote 21 lessons from 31 of them, setting 29 aside as ordinary evolution.">
+  <style>
+    .box{fill:#f8fafc;stroke:#cbd5e1;stroke-width:1.5}
+    .hl{fill:#ecfeff;stroke:#14b8a6;stroke-width:1.5}
+    .h{font-size:15px;font-weight:600;fill:#0f172a}
+    .v{font-size:30px;font-weight:600;fill:#0f172a}
+    .l{font-size:13px;font-weight:600;fill:#0f172a}
+    .s{font-size:11.5px;fill:#475569}
+    .a{stroke:#64748b;stroke-width:1.6;fill:none;marker-end:url(#arrow)}
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect width="980" height="188" fill="#ffffff"/>
+  <text class="h" x="20" y="30">One real run, from a history to lessons</text>
+
+  <rect class="box" x="20" y="48" width="168" height="120" rx="12"/>
+  <text class="v" x="36" y="92">9,774</text>
+  <text class="l" x="36" y="116">commits</text>
+  <text class="s" x="36" y="136">in the repository's</text>
+  <text class="s" x="36" y="152">history</text>
+
+  <rect class="box" x="213" y="48" width="168" height="120" rx="12"/>
+  <text class="v" x="229" y="92">3,367</text>
+  <text class="l" x="229" y="116">agent commits</text>
+  <text class="s" x="229" y="136">525,249 lines of theirs</text>
+  <text class="s" x="229" y="152">measured</text>
+
+  <rect class="box" x="406" y="48" width="168" height="120" rx="12"/>
+  <text class="v" x="422" y="92">4,764</text>
+  <text class="l" x="422" y="116">cases</text>
+  <text class="s" x="422" y="136">agent lines changed by a</text>
+  <text class="s" x="422" y="152">fix, a revert or quick rework</text>
+
+  <rect class="box" x="599" y="48" width="168" height="120" rx="12"/>
+  <text class="v" x="615" y="92">60</text>
+  <text class="l" x="615" y="116">read by the model</text>
+  <text class="s" x="615" y="136">the cases with the most</text>
+  <text class="s" x="615" y="152">weight</text>
+
+  <rect class="hl" x="792" y="48" width="168" height="120" rx="12"/>
+  <text class="v" x="808" y="92">21</text>
+  <text class="l" x="808" y="116">lessons</text>
+  <text class="s" x="808" y="136">from 31 cases; 29 set aside</text>
+  <text class="s" x="808" y="152">as ordinary evolution</text>
+
+  <path class="a" d="M191 108H210"/>
+  <path class="a" d="M384 108H403"/>
+  <path class="a" d="M577 108H596"/>
+  <path class="a" d="M770 108H789"/>
+</svg>

@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="356" viewBox="0 0 980 356" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Without wakeline, an agent writes code, the session ends, someone fixes the code later, and the next session starts from zero. With wakeline, the fix is traced in git, turned into a lesson that cites the commits, and given to the agent in the next session before it edits that file.">
+  <style>
+    .box{fill:#f8fafc;stroke:#cbd5e1;stroke-width:1.5}
+    .void{fill:#ffffff;stroke:#cbd5e1;stroke-width:1.5;stroke-dasharray:6 5}
+    .hl{fill:#ecfeff;stroke:#14b8a6;stroke-width:1.5}
+    .t{font-size:14px;font-weight:600;fill:#0f172a}
+    .s{font-size:12px;fill:#475569}
+    .a{stroke:#64748b;stroke-width:1.6;fill:none;marker-end:url(#arrow)}
+    .loop{stroke:#14b8a6;stroke-width:1.6;fill:none;marker-end:url(#arrow-teal)}
+    .row{font-size:11px;font-weight:700;letter-spacing:.08em;fill:#475569}
+    .row-on{font-size:11px;font-weight:700;letter-spacing:.08em;fill:#0f766e}
+    .note{font-size:12px;font-weight:600;fill:#0f766e}
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#14b8a6"/></marker>
+  </defs>
+  <rect width="980" height="356" fill="#ffffff"/>
+
+  <!-- Without wakeline -->
+  <text class="row" x="20" y="30">WITHOUT WAKELINE</text>
+
+  <rect class="box" x="20" y="44" width="134" height="96" rx="12"/>
+  <text class="t" x="87" y="72" text-anchor="middle">Agent writes code</text>
+  <text class="s" x="87" y="96" text-anchor="middle">feat: auto-close</text>
+  <text class="s" x="87" y="112" text-anchor="middle">tickets after 48 h</text>
+
+  <rect class="box" x="181" y="44" width="134" height="96" rx="12"/>
+  <text class="t" x="248" y="72" text-anchor="middle">Session ends</text>
+  <text class="s" x="248" y="96" text-anchor="middle">the agent's context</text>
+  <text class="s" x="248" y="112" text-anchor="middle">is gone</text>
+
+  <rect class="box" x="342" y="44" width="134" height="96" rx="12"/>
+  <text class="t" x="409" y="72" text-anchor="middle">Someone fixes it</text>
+  <text class="s" x="409" y="96" text-anchor="middle">fix: skip tickets a</text>
+  <text class="s" x="409" y="112" text-anchor="middle">customer reopened</text>
+
+  <rect class="void" x="503" y="44" width="456" height="96" rx="12"/>
+  <text class="t" x="731" y="72" text-anchor="middle">The next session starts from zero</text>
+  <text class="s" x="731" y="96" text-anchor="middle">The fix is in git, but nothing shows it to the agent.</text>
+  <text class="s" x="731" y="112" text-anchor="middle">It can write the same bug again, just as confident.</text>
+
+  <path class="a" d="M157 92H178"/>
+  <path class="a" d="M318 92H339"/>
+  <path class="a" d="M479 92H500"/>
+
+  <!-- With wakeline -->
+  <text class="row-on" x="20" y="186">WITH WAKELINE</text>
+
+  <rect class="box" x="20" y="200" width="134" height="96" rx="12"/>
+  <text class="t" x="87" y="228" text-anchor="middle">Agent writes code</text>
+  <text class="s" x="87" y="252" text-anchor="middle">feat: auto-close</text>
+  <text class="s" x="87" y="268" text-anchor="middle">tickets after 48 h</text>
+
+  <rect class="box" x="181" y="200" width="134" height="96" rx="12"/>
+  <text class="t" x="248" y="228" text-anchor="middle">Session ends</text>
+  <text class="s" x="248" y="252" text-anchor="middle">the agent's context</text>
+  <text class="s" x="248" y="268" text-anchor="middle">is gone</text>
+
+  <rect class="box" x="342" y="200" width="134" height="96" rx="12"/>
+  <text class="t" x="409" y="228" text-anchor="middle">Someone fixes it</text>
+  <text class="s" x="409" y="252" text-anchor="middle">fix: skip tickets a</text>
+  <text class="s" x="409" y="268" text-anchor="middle">customer reopened</text>
+
+  <rect class="hl" x="503" y="200" width="134" height="96" rx="12"/>
+  <text class="t" x="570" y="228" text-anchor="middle">wakeline traces it</text>
+  <text class="s" x="570" y="250" text-anchor="middle">git blame finds the</text>
+  <text class="s" x="570" y="266" text-anchor="middle">agent lines the fix</text>
+  <text class="s" x="570" y="282" text-anchor="middle">removed</text>
+
+  <rect class="hl" x="664" y="200" width="134" height="96" rx="12"/>
+  <text class="t" x="731" y="228" text-anchor="middle">Lesson</text>
+  <text class="s" x="731" y="250" text-anchor="middle">a rule for this</text>
+  <text class="s" x="731" y="266" text-anchor="middle">repository, citing</text>
+  <text class="s" x="731" y="282" text-anchor="middle">both commits</text>
+
+  <rect class="hl" x="825" y="200" width="134" height="96" rx="12"/>
+  <text class="t" x="892" y="228" text-anchor="middle">Next session</text>
+  <text class="s" x="892" y="250" text-anchor="middle">the agent gets the</text>
+  <text class="s" x="892" y="266" text-anchor="middle">lesson before it</text>
+  <text class="s" x="892" y="282" text-anchor="middle">edits that file</text>
+
+  <path class="a" d="M157 248H178"/>
+  <path class="a" d="M318 248H339"/>
+  <path class="a" d="M479 248H500"/>
+  <path class="a" d="M640 248H661"/>
+  <path class="a" d="M801 248H822"/>
+
+  <!-- The loop closes -->
+  <path class="loop" d="M892 296V312Q892 322 882 322H97Q87 322 87 312V299"/>
+  <text class="note" x="490" y="344" text-anchor="middle">What the fix taught reaches the agent before its next change</text>
+</svg>
