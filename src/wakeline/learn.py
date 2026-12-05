@@ -220,18 +220,21 @@ def engine_for(engine: str) -> str:
 def _ask_api(text: str, model: str) -> tuple[dict, str]:
     import anthropic
 
-    client = anthropic.Anthropic()
-    with client.beta.messages.stream(
-        model=model,
-        max_tokens=32000,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        thinking={"type": "adaptive"},
-        output_config={"effort": "high", "format": {"type": "json_schema", "schema": SCHEMA}},
-        system=SYSTEM,
-        messages=[{"role": "user", "content": text}],
-    ) as stream:
-        msg = stream.get_final_message()
+    try:
+        client = anthropic.Anthropic()
+        with client.beta.messages.stream(
+            model=model,
+            max_tokens=32000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            thinking={"type": "adaptive"},
+            output_config={"effort": "high", "format": {"type": "json_schema", "schema": SCHEMA}},
+            system=SYSTEM,
+            messages=[{"role": "user", "content": text}],
+        ) as stream:
+            msg = stream.get_final_message()
+    except (anthropic.AnthropicError, TypeError) as exc:  # the SDK reports missing credentials as a TypeError
+        raise RuntimeError(f"The Anthropic API call failed: {exc}") from exc
     if msg.stop_reason == "refusal":
         raise RuntimeError("Claude declined to analyse these cases.")
     if msg.stop_reason == "max_tokens":
@@ -253,6 +256,8 @@ def _ask_claude_code(text: str, model: str) -> tuple[dict, str]:
             proc = subprocess.run(cmd, input=text, capture_output=True, text=True, cwd=tmp, timeout=1800)
         except FileNotFoundError:
             raise RuntimeError("`claude` is not on PATH: install Claude Code or choose another --engine.")
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("claude -p gave no answer in 30 minutes; try fewer cases with --max-cases.")
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -282,6 +287,8 @@ def _ask_codex(text: str, model: str | None) -> tuple[dict, str]:
                                   cwd=tmp, timeout=1800)
         except FileNotFoundError:
             raise RuntimeError("`codex` is not on PATH: install Codex or choose another --engine.")
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("codex exec gave no answer in 30 minutes; try fewer cases with --max-cases.")
         raw = answer.read_text(encoding="utf-8") if answer.exists() else ""
     if proc.returncode != 0 or not raw.strip():
         raise RuntimeError(f"codex exec failed: {(proc.stderr or proc.stdout).strip()[-500:]}")
@@ -293,12 +300,16 @@ def _ask_codex(text: str, model: str | None) -> tuple[dict, str]:
 
 def learn(repo: Path, scan: Scan, max_cases: int = MAX_CASES, model: str | None = None,
           dry_run: bool = False, engine: str = "auto"):
-    """Ask Claude for lessons. Returns (book, prompt_text, usage summary or None)."""
+    """Ask Claude for lessons. Returns (book, prompt_text, usage summary or None).
+
+    Without cases nothing is asked, and the prompt text is empty."""
     all_cases = cases_mod.build(scan)
     picked = all_cases[:max_cases]
     previous = load(repo)
+    if not picked:
+        return previous or LessonBook(), "", None, []
     text = prompt(scan, picked, previous)
-    if dry_run or not picked:
+    if dry_run:
         return previous or LessonBook(), text, None, []
 
     chosen = engine_for(engine)

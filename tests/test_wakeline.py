@@ -864,7 +864,7 @@ def test_lessons_path_is_relative_to_the_current_directory(story, monkeypatch, c
     from wakeline import cli
     repo, *_ = story
     monkeypatch.chdir(repo / "app")
-    for arg in ("jobs.py", "../app/jobs.py"):
+    for arg in ("jobs.py", "../app/jobs.py", "app/jobs.py"):  # the last one exists only from the root
         cli.main(["lessons", arg])
         assert "app/jobs.py has a history" in capsys.readouterr().out
 
@@ -888,13 +888,51 @@ def test_learn_failures_are_messages_not_tracebacks(story, monkeypatch, tmp_path
     assert not learn.lessons_path(repo).exists()
 
 
+def test_api_engine_failures_are_messages_too(story, monkeypatch, tmp_path):
+    import anthropic
+
+    from wakeline import cli
+    repo, *_ = story
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    # Without credentials the SDK raises before it sends anything.
+    with pytest.raises(SystemExit, match="wakeline: The Anthropic API call failed"):
+        cli.main(["learn", "--engine", "api", "--repo", str(repo)])
+
+    def unreachable(*args, **kwargs):
+        raise anthropic.AnthropicError("connection refused")
+
+    monkeypatch.setattr(anthropic, "Anthropic", unreachable)
+    with pytest.raises(SystemExit, match="wakeline: The Anthropic API call failed: connection refused"):
+        cli.main(["learn", "--engine", "api", "--repo", str(repo)])
+    assert not learn.lessons_path(repo).exists()
+
+
+@pytest.mark.parametrize("ask", [learn._ask_claude_code, learn._ask_codex])
+def test_an_engine_that_never_answers_is_a_message(monkeypatch, ask):
+    def never(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(subprocess, "run", never)
+    with pytest.raises(RuntimeError, match="gave no answer in 30 minutes"):
+        ask("cases", "model")
+
+
 def test_dry_run_prints_the_instructions_too(story, capsys):
     from wakeline import cli
     repo, *_ = story
     assert cli.main(["learn", "--dry-run", "--repo", str(repo)]) == 0
     out, err = capsys.readouterr()
     assert out.startswith(learn.SYSTEM) and "### case " in out
-    assert f"{len(out) - 1} characters would be sent" in err
+    assert f"the text above is {len(out) - 1} characters" in err
+
+
+def test_dry_run_without_cases_says_nothing_would_be_sent(empty, capsys):
+    from wakeline import cli
+    assert cli.main(["learn", "--dry-run", "--repo", str(empty)]) == 0
+    out, err = capsys.readouterr()
+    assert "nothing would be sent" in out and learn.SYSTEM not in out and not err.strip()
 
 
 def test_mcp_outside_a_repository_is_a_message(tmp_path):
@@ -925,6 +963,34 @@ def test_uninstall_leaves_no_empty_mcp_json(tmp_path):
     assert (tmp_path / ".mcp.json").exists()
     install.uninstall(tmp_path)
     assert not (tmp_path / ".mcp.json").exists() and not (tmp_path / ".claude" / "settings.local.json").exists()
+
+
+@pytest.mark.parametrize("existing", [{}, {"mcpServers": {}}])
+def test_uninstall_keeps_an_mcp_json_that_was_there_before(tmp_path, existing):
+    mp = tmp_path / ".mcp.json"
+    mp.write_text(json.dumps(existing))
+    install.install(tmp_path, agents=["claude"], mcp=True)
+    assert "wakeline" in json.loads(mp.read_text())["mcpServers"]
+    install.uninstall(tmp_path)
+    assert json.loads(mp.read_text()) == existing
+
+
+def test_uninstall_removes_a_file_created_by_an_older_install(tmp_path):
+    install.install(tmp_path, agents=["claude"], mcp=True)
+    record = tmp_path / ".wakeline" / "managed-claude-mcp"
+    record.write_text("wakeline manages the default .mcp.json entry\n")  # as written before "created:"
+    install.uninstall(tmp_path)
+    assert not (tmp_path / ".mcp.json").exists() and not record.exists()
+
+
+def test_uninstall_finds_the_codex_block_after_line_endings_change(tmp_path):
+    config = install.codex_config(tmp_path)
+    config.parent.mkdir()
+    config.write_bytes(b'model = "x"\n')
+    install.install(tmp_path, agents=["codex"], mcp=True)
+    config.write_bytes(b"# Added on Windows\r\n" + config.read_bytes())
+    install.uninstall(tmp_path)
+    assert config.read_bytes() == b'# Added on Windows\r\nmodel = "x"\n'
 
 
 def test_install_and_uninstall_keep_windows_line_endings(tmp_path):

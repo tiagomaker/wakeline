@@ -108,29 +108,34 @@ def codex_config(repo: Path) -> Path:
 def _claude_mcp(repo: Path, *, remove: bool) -> str:
     mp = repo / ".mcp.json"
     marker = repo / ".wakeline" / "managed-claude-mcp"
-    cfg = json.loads(mp.read_text(encoding="utf-8")) if mp.exists() else {}
+    existed = mp.exists()
+    cfg = json.loads(mp.read_text(encoding="utf-8")) if existed else {}
     servers = cfg.get("mcpServers", {})
     if remove:
         if not marker.exists():
             return "Kept existing Claude MCP entry (no install record)." if "wakeline" in servers else ""
         note = "Kept edited Claude MCP configuration." if "wakeline" in servers else ""
         if servers.get("wakeline") == MCP_ENTRY:
+            # What install added besides the entry. A record from before this was written says
+            # nothing, and an empty file is then taken as install's own.
+            made = marker.read_text(encoding="utf-8").partition("created: ")[2].strip() or "file"
             del servers["wakeline"]
-            if not servers:
+            if not servers and made != "entry":
                 del cfg["mcpServers"]
-            if cfg:
+            if cfg or made != "file":
                 mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
             else:
-                mp.unlink()  # nothing else is in it: an empty file would stay behind in `git status`
+                mp.unlink()  # install created it and nothing else is in it
             note = "MCP server removed from .mcp.json"
         marker.unlink(missing_ok=True)
         return note
     if "wakeline" in servers:
         return "Claude Code: using existing wakeline entry in .mcp.json"
+    made = "entry" if "mcpServers" in cfg else "key" if existed else "file"
     marker.parent.mkdir(parents=True, exist_ok=True)
     cfg.setdefault("mcpServers", {})["wakeline"] = MCP_ENTRY
     mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-    marker.write_text("wakeline manages the default .mcp.json entry\n", encoding="utf-8")
+    marker.write_text(f"wakeline manages the default .mcp.json entry\ncreated: {made}\n", encoding="utf-8")
     return "Claude Code: MCP server added to .mcp.json"
 
 
@@ -139,8 +144,11 @@ def _codex_mcp(repo: Path, *, remove: bool) -> str:
     text = cfg.read_bytes().decode("utf-8") if cfg.exists() else ""  # as on disk, CRLF included
     nl = "\r\n" if "\r\n" in text else "\n"
     block = CODEX_BLOCK.replace("\n", nl)
-    if remove and block not in text:
-        return ""
+    if remove:
+        # The file's line endings may have changed since install: take the block as it is on disk.
+        block = next((b for b in (CODEX_BLOCK.replace("\n", "\r\n"), CODEX_BLOCK) if b in text), "")
+        if not block:
+            return ""
     try:
         import tomllib
     except ImportError:  # Python 3.10

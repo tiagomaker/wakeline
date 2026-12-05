@@ -66,9 +66,12 @@ def cmd_learn(args) -> int:
     except RuntimeError as exc:  # no engine to ask, or the engine failed: the message says which
         sys.exit(f"wakeline: {exc}")
     if args.dry_run:
+        if not text:
+            print("No cases to learn from yet: nothing would be sent.")
+            return 0
         text = learn.SYSTEM + "\n\n" + text  # the instructions are sent too
         print(text)
-        print(f"\n(dry run: {len(text)} characters would be sent)", file=sys.stderr)
+        print(f"\n(dry run: nothing was sent; the text above is {len(text)} characters)", file=sys.stderr)
         return 0
     if usage is None:
         print("No cases to learn from yet.")
@@ -108,7 +111,10 @@ def cmd_lessons(args) -> int:
         scan = mine.scan(repo)
         path = Path(args.path)
         if not path.is_absolute() and repo.resolve() in (Path.cwd(), *Path.cwd().parents):
-            path = Path.cwd() / path  # typed inside the repository: relative to the current directory
+            here = Path.cwd() / path
+            # Typed inside the repository: relative to the current directory, unless only the root has it.
+            if here.exists() or not (repo / path).exists():
+                path = here
         rel = gitio.repo_path(repo, str(path))
         print(context.file_brief(repo, rel, context.build_index(repo, scan), book) or f"Nothing recorded for {rel}.")
         return 0

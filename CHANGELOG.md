@@ -17,9 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - After a rename, a fix could go uncounted. Blame names a commit's file only the first time the commit appears, and the agent's later lines took the file name of whichever commit was printed before them. Each commit now keeps its own file name.
 - The file and session briefings counted cases as later commits: one fix that rewrote lines of four agent commits in a file read as "4 later commits". They now count the fix commits, as the report does.
 - `wakeline lessons` printed `LESSONS.md`, so an edit to `lessons.json` did not show until the next `learn`, and a missing `LESSONS.md` ended in a traceback. It now renders `lessons.json`.
-- `wakeline lessons <path>` run from a subdirectory reads the path from that directory, not from the repository root.
-- `wakeline learn` ends with a one-line message, not a traceback, when there is no engine to use, the chosen CLI is not installed or the engine fails. So does `wakeline mcp` outside a git repository.
-- `uninstall` left a `.mcp.json` holding an empty `mcpServers` after removing the entry `install` had created. The file is removed when nothing else is in it.
+- `wakeline lessons <path>` run from a subdirectory reads the path from that directory, not from the repository root. A path that exists only from the root is still read from there.
+- `wakeline learn` ends with a one-line message, not a traceback, when there is no engine to use, the chosen CLI is not installed, or the engine fails or gives no answer in 30 minutes. That includes the `api` engine without credentials or without a connection. So does `wakeline mcp` outside a git repository.
+- `uninstall` left a `.mcp.json` holding an empty `mcpServers` after removing the entry `install` had created. The file is removed when `install` created it and nothing else is in it. A `.mcp.json` that was there before stays, even an empty one.
 - `AGENTS.md` and `.codex/config.toml` with Windows line endings were rewritten with Unix ones, and stayed that way after `uninstall`. They keep their line endings now.
 - `WAKELINE_CACHE` moved the scan cache but not the per-session state of the file hook. It moves both, as `docs/PRIVACY.md` says.
 - `wakeline survey .` showed an empty repository name.
@@ -30,8 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - Long case diffs share the six available excerpts across implementation, tests and documentation.
 - Reports describe `fixed` as an observed edit rate. The accuracy section includes a reproducible eight-scenario exercise covering both missed defects and incidental edits.
-- `wakeline learn --dry-run` prints the instructions before the cases, so the output is everything that would be sent.
-- The scan cache format changed, so the first scan after upgrading starts over and picks up the fixes above.
+- `wakeline learn --dry-run` prints the instructions before the cases. Besides them, only the fixed answer format (a JSON schema with nothing from the repository) is sent. With no cases it says that nothing would be sent.
+- The scan cache format changed, so the first scan after upgrading starts over and picks up the fixes above. In a repository with more than 300 commits, run `wakeline scan` once after upgrading: the hooks leave a rescan that large to the command and stay quiet until it is done.
 
 ## [0.2.0] - 2026-12-03
 

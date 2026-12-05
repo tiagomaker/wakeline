@@ -34,7 +34,7 @@ wakeline does not read your files outside git, your environment variables or you
 | `<repo>/.wakeline/lessons.json`, `<repo>/.wakeline/LESSONS.md` | The lessons | `learn` |
 | `<repo>/.claude/settings.local.json` (or `settings.json` with `--shared`) | Two hook entries | `install` with Claude Code |
 | `<repo>/.mcp.json` | One MCP server entry | `install --mcp` with Claude Code |
-| `<repo>/.wakeline/managed-claude-mcp` | Ownership record for the default Claude MCP entry | Created alongside a new entry and removed on uninstall |
+| `<repo>/.wakeline/managed-claude-mcp` | Ownership record for the default Claude MCP entry, noting whether `install` also created `.mcp.json` | Created alongside a new entry and removed on uninstall |
 | `<repo>/.codex/hooks.json` | Two hook entries | `install` with Codex |
 | `<repo>/.codex/config.toml` | One `[mcp_servers.wakeline]` block between `# wakeline:begin` and `# wakeline:end` | `install --mcp` with Codex |
 | `<repo>/AGENTS.md` | One block between `<!-- wakeline:begin -->` and `<!-- wakeline:end -->` | `install` with Codex, refreshed by `learn` |
@@ -53,7 +53,7 @@ Only `wakeline learn` sends data, and only to the engine you chose:
 | `codex` | OpenAI (or the provider your Codex is set up for), through your local Codex | The prompt below |
 | `api` | The Anthropic API | The prompt below |
 
-The prompt contains instructions, plus up to `--max-cases` cases. Each case has the commit subjects, the file paths, and the changed lines: at most 14 lines per side of each change and 6 changes per case. If the repository already has lessons, they are included too. Run `wakeline learn --dry-run` to print exactly what would be sent.
+The prompt contains instructions, plus up to `--max-cases` cases. Each case has the commit subjects, the file paths, and the changed lines: at most 14 lines per side of each change and 6 changes per case. If the repository already has lessons, they are included too. Run `wakeline learn --dry-run` to print the instructions and the cases that would be sent. The only other thing sent is the answer format, a fixed JSON schema with nothing from your repository.
 
 The Claude Code and Codex engines run in an empty temporary directory, with no tools (Claude Code) or a read-only sandbox (Codex), so the model can't read or change your repository while it writes the lessons.
 
