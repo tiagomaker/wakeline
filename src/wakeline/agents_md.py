@@ -75,7 +75,8 @@ def write(repo: Path, book: learn.LessonBook | None) -> None:
     if span:
         text = text[:span[0]] + new + text[span[1]:]
     else:
-        text = (text.rstrip() + nl * 2 if text.strip() else "") + new + nl
+        # Add our own separator so uninstall can leave the original bytes alone.
+        text = (text + nl if p.exists() else "") + new + nl
     p.write_text(text, encoding="utf-8", newline="")
 
 
@@ -88,9 +89,12 @@ def remove(repo: Path) -> bool:
     if not span:
         return False
     start, end = span
-    rest = (text[:start].rstrip() + nl + text[end:].lstrip("\r\n")).strip()
-    if rest:
-        p.write_text(rest + nl, encoding="utf-8", newline="")
+    before = text[:start]
+    after = text[end:].removeprefix(nl)
+    if before or after:
+        if not after or before.endswith(nl * 2):
+            before = before.removesuffix(nl)
+        p.write_text(before + after, encoding="utf-8", newline="")
     else:
         p.unlink()
     return True

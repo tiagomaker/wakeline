@@ -378,6 +378,17 @@ def test_forget_keeps_a_lesson_out(story, monkeypatch):
     assert not book.lessons and any("rejected" in n for n in notes)
 
 
+@pytest.mark.parametrize("original", [b"", b"    example", b"    example  \n\n", b"\r\n    code  \r\n"])
+def test_agents_md_round_trip_preserves_user_bytes(tmp_path, original):
+    from wakeline import agents_md
+    target = tmp_path / "AGENTS.md"
+    target.write_bytes(original)
+    agents_md.write(tmp_path, None)
+    agents_md.write(tmp_path, None)
+    assert agents_md.remove(tmp_path)
+    assert target.read_bytes() == original
+
+
 def test_broken_agents_md_markers_are_left_alone(story):
     repo, *_ = story
     from wakeline import agents_md
