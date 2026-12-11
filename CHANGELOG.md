@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `wakeline survey .` showed an empty repository name.
 - With `diff.noprefix` set, a file under a top-level directory named `a` or `b` lost that directory and its fixes were not traced. Files whose names git quotes (a double quote, a backslash, a tab) were measured but never traced.
 - `scripts/terminal_svg.py` was a syntax error on Python 3.10 and 3.11.
+- Installing and then uninstalling changed `AGENTS.md`. `install` trimmed the trailing blank lines and spaces before adding the lessons block, and `uninstall` also removed the indentation of the first line. The file now gets back exactly the bytes it had before.
 
 ### Changed
 
