@@ -121,12 +121,16 @@ class LessonBook:
 
 def _glob(path: str, pattern: str) -> bool:
     pattern = Path(pattern.removeprefix("/")).as_posix()
-    if fnmatch.fnmatch(path, pattern):
-        return True
-    # "dir/**" should match the directory's files; "**/x" should match x at the root.
+    # "dir/**" should match the directory's files, whatever characters its name has.
     if pattern.endswith("/**") and path.startswith(pattern[:-3] + "/"):
         return True
-    return pattern.startswith("**/") and fnmatch.fnmatch(path, pattern[3:])
+    # "**/" also stands for no directory: "**/x" matches x at the root and "src/**/x" matches src/x.
+    # Try the pattern with and without each one, dropping the starts the path does not have.
+    first, *rest = re.split(r"(?:^|(?<=/))\*\*/", pattern)
+    tries = {first}
+    for part in rest:
+        tries = {t for start in tries for t in (start + part, start + "*/" + part) if fnmatch.fnmatch(path, t + "*")}
+    return any(fnmatch.fnmatch(path, t) for t in tries)
 
 
 def lessons_path(repo: Path) -> Path:

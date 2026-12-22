@@ -145,6 +145,21 @@ def test_glob():
     assert not l.applies_to("src/x.py")
 
 
+def test_glob_double_star_in_the_middle_matches_no_directory_too():
+    def matches(scope: str, path: str) -> bool:
+        return learn.Lesson("a", "t", "r", "w", [scope], [], "low", "ux").applies_to(path)
+
+    for path in ("src/index.ts", "src/ui/button.ts", "src/ui/forms/field.ts"):
+        assert matches("src/**/*.ts", path) and matches("src/**/*", path), path
+    # Each "**/" counts on its own.
+    for path in ("tests/a.py", "pkg/tests/a.py", "tests/unit/a.py", "pkg/tests/unit/a.py"):
+        assert matches("**/tests/**/*.py", path), path
+    for path in ("srcindex.ts", "lib/index.ts", "lib/src/index.ts", "src/index.tsx"):
+        assert not matches("src/**/*.ts", path), path
+    # A scope deeper than the path is given up early, not tried in every combination.
+    assert not matches("**/a/" * 40 + "x.py", "a/a/b/x.py")
+
+
 def run_hook(name: str, payload: dict, monkeypatch) -> dict | None:
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
     out = io.StringIO()
