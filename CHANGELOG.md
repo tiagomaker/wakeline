@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
 ### Fixed
 
 - Reverts count the measured lines they actually remove. Partial rollbacks keep their diff evidence, and squashed commit messages can quote a revert without inflating the totals.
@@ -90,6 +92,7 @@ Fixes from an external review and from a review of this release before it shippe
 - Codex integration: `SessionStart` and `PreToolUse` hooks (`Bash`, `apply_patch`), a lessons block in `AGENTS.md`, and the MCP server.
 - `install` and `uninstall`, which touch only wakeline's own entries.
 
-[Unreleased]: https://github.com/tiagomaker/wakeline/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/tiagomaker/wakeline/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/tiagomaker/wakeline/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/tiagomaker/wakeline/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/tiagomaker/wakeline/releases/tag/v0.1.0
