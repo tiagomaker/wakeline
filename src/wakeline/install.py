@@ -69,25 +69,36 @@ def _strip(settings: dict) -> dict:
     return settings
 
 
+def _read_json(path: Path) -> dict:
+    """The settings in a file that may be there and still be empty."""
+    text = path.read_text(encoding="utf-8")
+    return json.loads(text) if text.strip() else {}
+
+
+def _write_json(path: Path, value: dict) -> None:
+    # The user's file: accents stay readable, not \u escapes.
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def _merge_hooks(path: Path, hooks: dict) -> None:
-    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    settings = _read_json(path) if path.exists() else {}
     settings = _strip(settings)
     target = settings.setdefault("hooks", {})
     for event, groups in hooks.items():
         target.setdefault(event, []).extend(groups)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    _write_json(path, settings)
 
 
 def _unmerge_hooks(path: Path) -> bool:
     if not path.exists():
         return False
-    before = json.loads(path.read_text(encoding="utf-8"))
+    before = _read_json(path)
     after = _strip(json.loads(json.dumps(before)))
     if after == before:
         return False
     if after:
-        path.write_text(json.dumps(after, indent=2) + "\n", encoding="utf-8")
+        _write_json(path, after)
     else:
         path.unlink()
     return True
@@ -109,7 +120,7 @@ def _claude_mcp(repo: Path, *, remove: bool) -> str:
     mp = repo / ".mcp.json"
     marker = repo / ".wakeline" / "managed-claude-mcp"
     existed = mp.exists()
-    cfg = json.loads(mp.read_text(encoding="utf-8")) if existed else {}
+    cfg = _read_json(mp) if existed else {}
     servers = cfg.get("mcpServers", {})
     if remove:
         if not marker.exists():
@@ -123,7 +134,7 @@ def _claude_mcp(repo: Path, *, remove: bool) -> str:
             if not servers and made != "entry":
                 del cfg["mcpServers"]
             if cfg or made != "file":
-                mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+                _write_json(mp, cfg)
             else:
                 mp.unlink()  # install created it and nothing else is in it
             note = "MCP server removed from .mcp.json"
@@ -134,7 +145,7 @@ def _claude_mcp(repo: Path, *, remove: bool) -> str:
     made = "entry" if "mcpServers" in cfg else "key" if existed else "file"
     marker.parent.mkdir(parents=True, exist_ok=True)
     cfg.setdefault("mcpServers", {})["wakeline"] = MCP_ENTRY
-    mp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    _write_json(mp, cfg)
     marker.write_text(f"wakeline manages the default .mcp.json entry\ncreated: {made}\n", encoding="utf-8")
     return "Claude Code: MCP server added to .mcp.json"
 

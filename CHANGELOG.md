@@ -27,6 +27,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `scripts/terminal_svg.py` was a syntax error on Python 3.10 and 3.11.
 - Installing and then uninstalling changed `AGENTS.md`. `install` trimmed the trailing blank lines and spaces before adding the lessons block, and `uninstall` also removed the indentation of the first line. The file now gets back exactly the bytes it had before.
 - A lesson scoped `src/**/*.ts` was not given for `src/index.ts`, only for files in a subdirectory of `src`. A `**/` in the middle of a scope now also matches no directory, as one at the start already did, in the file hook, `wakeline lessons <path>` and MCP.
+- With `blame.ignoreRevsFile` in the global git configuration, a repository without that file showed no surviving lines at all and no error. Its lines are now traced without the setting.
+- With `diff.interHunkContext` set, git joined nearby changes and the unchanged lines between them counted as rewritten.
+- With `log.showSignature` set, a repository with signed commits could not be read.
+- In a SHA-256 repository no line was ever traced to its commit, so every survival rate was 0%.
+- `wakeline cases --path` reads the path as `wakeline lessons` does: `./src/app.py`, an absolute path and one typed from a subdirectory found nothing before. The start of a name still works.
+- `install` stopped with a traceback when `.claude/settings.json` or `.mcp.json` was there but empty.
+- `install` and `uninstall` rewrote accents and other non-ASCII text in those files as `\u` escapes.
+- A lesson scoped `src/**/*.{ts,tsx}`, `app/[slug]/page.tsx` or `src/api` was never given for any file. Alternatives in braces, names with brackets and plain directories now match.
 
 ### Changed
 

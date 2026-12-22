@@ -17,7 +17,9 @@ class GitError(RuntimeError):
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(repo), "-c", "core.quotepath=off", *args],
+        # Settings of the user's that would change the output read here: escaped file names, and
+        # signature checks printed among the commits.
+        ["git", "-C", str(repo), "-c", "core.quotepath=off", "-c", "log.showSignature=false", *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -124,7 +126,9 @@ def _diff_path(raw: str, prefix: str) -> str | None:
 def commit_diff(repo: Path, sha: str, parent: str | None = None) -> list[FileDiff]:
     """Zero-context diff of a commit against its first parent, ignoring whitespace."""
     # The prefixes are spelled out: with diff.noprefix set, a top-level directory `a/` would be cut off.
-    opts = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "-w", "-M"]
+    # So is the space between hunks: diff.interHunkContext would join them, unchanged lines included.
+    opts = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0",
+            "--inter-hunk-context=0", "-w", "-M"]
     if parent:
         out = git(repo, "diff", *opts, parent, sha)
     else:
@@ -185,7 +189,7 @@ def touched_files(repo: Path, rev_args: list[str]) -> dict[str, list[tuple[str |
     return result
 
 
-_BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) (\d+) (\d+)(?: (\d+))?$")
+_BLAME_HEADER = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64}) (\d+) (\d+)(?: (\d+))?$")
 
 
 def blame_lines(repo: Path, rev: str, path: str, ranges: list[tuple[int, int]]) -> dict[int, tuple[str, str, int]]:
@@ -193,11 +197,13 @@ def blame_lines(repo: Path, rev: str, path: str, ranges: list[tuple[int, int]]) 
     the file's name in that commit and the line's number there. Together they identify the line."""
     if not ranges:
         return {}
-    args = ["blame", "--porcelain", "-w", "-M"]
+    args = ["--porcelain", "-w", "-M"]
     for start, end in ranges:
         args += ["-L", f"{start},{end}"]
     args += [rev, "--", path]
-    out = git(repo, *args, check=False)
+    # Blame prints nothing when blame.ignoreRevsFile names a file this repository does not have, as a
+    # global setting does in most of them. The lines are then traced without it.
+    out = git(repo, "blame", *args, check=False) or git(repo, "blame", "--no-ignore-revs-file", *args, check=False)
     result: dict[int, tuple[str, str, int]] = {}
     # Porcelain names a commit's file after the first line of a group, and only the first time the
     # commit appears: its later groups come without a name and take the one remembered for it.

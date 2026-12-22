@@ -40,6 +40,18 @@ def cmd_report(args) -> int:
     return 0
 
 
+def _typed_path(repo: Path, typed: str) -> str:
+    """The repository's name for a path given on the command line."""
+    from . import gitio
+    path = Path(typed)
+    if not path.is_absolute() and repo.resolve() in (Path.cwd(), *Path.cwd().parents):
+        here = Path.cwd() / path
+        # Typed inside the repository: relative to the current directory, unless only the root has it.
+        if here.exists() or not (repo / path).exists():
+            path = here
+    return gitio.repo_path(repo, str(path))
+
+
 def cmd_cases(args) -> int:
     from . import cases, mine
     repo = _repo(args)
@@ -47,7 +59,10 @@ def cmd_cases(args) -> int:
     if args.fixes:
         found = [c for c in found if c.kind in ("fix", "revert")]
     if args.path:
-        found = [c for c in found if any(p.startswith(args.path) for p in c.paths)]
+        rel = _typed_path(repo, args.path)
+        # The start of a name also counts, as typed: `--path src/ap` finds src/app.py.
+        found = [c for c in found
+                 if any(rel == "." or p == rel or p.startswith((rel + "/", args.path)) for p in c.paths)]
     if args.case:
         found = [c for c in found if c.id.startswith(args.case)]
     print(f"{len(found)} cases\n")
@@ -104,18 +119,12 @@ def cmd_forget(args) -> int:
 
 
 def cmd_lessons(args) -> int:
-    from . import context, gitio, learn, mine
+    from . import context, learn, mine
     repo = _repo(args)
     book = learn.load(repo)
     if args.path:
         scan = mine.scan(repo)
-        path = Path(args.path)
-        if not path.is_absolute() and repo.resolve() in (Path.cwd(), *Path.cwd().parents):
-            here = Path.cwd() / path
-            # Typed inside the repository: relative to the current directory, unless only the root has it.
-            if here.exists() or not (repo / path).exists():
-                path = here
-        rel = gitio.repo_path(repo, str(path))
+        rel = _typed_path(repo, args.path)
         print(context.file_brief(repo, rel, context.build_index(repo, scan), book) or f"Nothing recorded for {rel}.")
         return 0
     if not book:

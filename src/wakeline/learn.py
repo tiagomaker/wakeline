@@ -6,7 +6,9 @@ import fnmatch
 import json
 import re
 import shutil
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
+from itertools import islice
 from pathlib import Path
 
 from . import cases as cases_mod
@@ -119,7 +121,26 @@ class LessonBook:
         return sorted(self.lessons, key=lambda l: (order.get(l.severity, 3), -len(l.evidence)))
 
 
-def _glob(path: str, pattern: str) -> bool:
+def _braces(pattern: str) -> Iterator[str]:
+    """`*.{ts,tsx}` stands for `*.ts` and `*.tsx`. Braces without a comma are part of a name."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", pattern)
+    if not m:
+        yield pattern
+        return
+    for part in m.group(1).split(","):
+        yield from _braces(pattern[:m.start()] + part + pattern[m.end():])
+
+
+def _glob(path: str, scope: str) -> bool:
+    # A scope is written by a model or by hand: more alternatives than this are a mistake.
+    for pattern in islice(_braces(scope), 64):
+        # Brackets are a set of characters to fnmatch and a name to many routers: app/[slug]/page.tsx.
+        if _match(path, pattern) or ("[" in pattern and _match(path, pattern.replace("[", "[[]"))):
+            return True
+    return False
+
+
+def _match(path: str, pattern: str) -> bool:
     pattern = Path(pattern.removeprefix("/")).as_posix()
     # "dir/**" should match the directory's files, whatever characters its name has.
     if pattern.endswith("/**") and path.startswith(pattern[:-3] + "/"):
@@ -130,7 +151,8 @@ def _glob(path: str, pattern: str) -> bool:
     tries = {first}
     for part in rest:
         tries = {t for start in tries for t in (start + part, start + "*/" + part) if fnmatch.fnmatch(path, t + "*")}
-    return any(fnmatch.fnmatch(path, t) for t in tries)
+    # A directory's own name stands for what is in it.
+    return any(fnmatch.fnmatch(path, t) or fnmatch.fnmatch(path, t + "/*") for t in tries)
 
 
 def lessons_path(repo: Path) -> Path:

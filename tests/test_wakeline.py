@@ -1,5 +1,6 @@
 import io
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -145,6 +146,24 @@ def test_glob():
     assert not l.applies_to("src/x.py")
 
 
+def test_glob_alternatives_brackets_and_directories():
+    def matches(scope: str, path: str) -> bool:
+        return learn.Lesson("a", "t", "r", "w", [scope], [], "low", "ux").applies_to(path)
+
+    for path in ("src/index.ts", "src/ui/button.tsx"):
+        assert matches("src/**/*.{ts,tsx}", path) and matches("{lib,src}/**", path), path
+    assert not matches("src/**/*.{ts,tsx}", "src/index.js") and matches("a/{b}.py", "a/{b}.py")
+    assert matches("*.{js,{ts,tsx}}", "a.tsx")
+    # A route's brackets are its name. A set of characters still works.
+    assert matches("app/[slug]/page.tsx", "app/[slug]/page.tsx") and matches("app/[slug]/*.tsx", "app/[slug]/page.tsx")
+    assert matches("v[12]/*.py", "v2/a.py") and not matches("v[12]/*.py", "v3/a.py")
+    for scope in ("src/ui", "src/ui/", "**/ui", "src/*"):
+        assert matches(scope, "src/ui/forms/field.ts"), scope
+    assert not matches("src/ui", "src/uikit/a.ts")
+    # A scope with too many alternatives is cut short, not expanded in full.
+    assert not matches("{a,b}" * 40, "c")
+
+
 def test_glob_double_star_in_the_middle_matches_no_directory_too():
     def matches(scope: str, path: str) -> bool:
         return learn.Lesson("a", "t", "r", "w", [scope], [], "low", "ux").applies_to(path)
@@ -206,6 +225,29 @@ def test_mcp(story):
                              "params": {"name": "wakeline_stats", "arguments": {}}})["result"]["content"][0]["text"]
     assert "Claude Opus 5.5" in stats_text
     assert srv.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+
+
+def test_install_reads_an_empty_settings_file(tmp_path):
+    settings, mcp = tmp_path / ".claude" / "settings.local.json", tmp_path / ".mcp.json"
+    settings.parent.mkdir()
+    settings.write_text("")
+    mcp.write_text("\n")
+    install.install(tmp_path, agents=["claude"], mcp=True)
+    assert "wakeline hook pre-edit" in settings.read_text()
+    assert "wakeline" in json.loads(mcp.read_text())["mcpServers"]
+
+
+def test_install_leaves_accents_as_they_were(tmp_path):
+    settings, mcp = tmp_path / ".claude" / "settings.local.json", tmp_path / ".mcp.json"
+    settings.parent.mkdir()
+    before = {settings: {"env": {"AUTHOR": "João"}}, mcp: {"mcpServers": {"notas": {"command": "anotações"}}}}
+    for path, value in before.items():
+        path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    bytes_before = {path: path.read_bytes() for path in before}
+    install.install(tmp_path, agents=["claude"], mcp=True)
+    assert "João" in settings.read_text(encoding="utf-8") and "anotações" in mcp.read_text(encoding="utf-8")
+    install.uninstall(tmp_path)
+    assert {path: path.read_bytes() for path in before} == bytes_before
 
 
 def test_install_keeps_other_hooks(tmp_path):
@@ -845,6 +887,67 @@ def test_noprefix_config_keeps_a_top_level_directory_named_a(empty):
     assert next(iter(scan.ai_commits.values())).files == ["a/mod.py"]
 
 
+def _one_line_fixed(repo: Path) -> list[tuple[str, int]]:
+    write(repo, "f.py", "one = 1\ntwo = 2\n")
+    do_commit(repo, "feat: numbers" + CLAUDE, T0 + 100)
+    write(repo, "f.py", "one = 11\ntwo = 2\n")
+    do_commit(repo, "fix: one", T0 + 200)
+    return [(e.path, e.lines) for e in mine.scan(repo).events]
+
+
+def test_ignore_revs_file_that_the_repository_does_not_have(empty):
+    """A global blame.ignoreRevsFile points at a file most repositories lack, and blame fails there."""
+    git(empty, "config", "blame.ignoreRevsFile", ".git-blame-ignore-revs")
+    assert _one_line_fixed(empty) == [("f.py", 1)]
+
+
+def test_ignore_revs_file_is_still_used(empty):
+    repo = empty
+    git(repo, "config", "blame.ignoreRevsFile", ".git-blame-ignore-revs")
+    write(repo, "f.py", "value = call(1, 2)\n")
+    do_commit(repo, "feat: call" + CLAUDE, T0 + 100)
+    write(repo, "f.py", "value = call(1, 2,)\n")
+    formatted = do_commit(repo, "style: run the formatter", T0 + 200)
+    write(repo, ".git-blame-ignore-revs", formatted + "\n")
+    write(repo, "f.py", "value = call(3, 4,)\n")
+    fix = do_commit(repo, "fix: arguments", T0 + 300)
+    assert fix in [e.later for e in mine.scan(repo).events]
+
+
+def test_hunks_that_the_configuration_would_join_are_kept_apart(empty):
+    repo = empty
+    git(repo, "config", "diff.interHunkContext", "5")
+    lines = [f"v{i} = {i}\n" for i in range(9)]
+    write(repo, "f.py", "".join(lines))
+    do_commit(repo, "feat: values" + CLAUDE, T0 + 100)
+    lines[1], lines[4] = "v1 = 11\n", "v4 = 44\n"
+    write(repo, "f.py", "".join(lines))
+    do_commit(repo, "fix: two values", T0 + 200)
+    assert sum(e.lines for e in mine.scan(repo).events) == 2
+
+
+def test_signed_commits_with_log_show_signature(empty, tmp_path):
+    keygen = shutil.which("ssh-keygen")
+    if not keygen:
+        pytest.skip("no ssh-keygen to sign with")
+    key = tmp_path / "key"
+    subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+    for name, value in (("gpg.format", "ssh"), ("user.signingkey", str(key)), ("commit.gpgsign", "true"),
+                        ("log.showSignature", "true")):
+        git(empty, "config", name, value)
+    assert _one_line_fixed(empty) == [("f.py", 1)]
+
+
+def test_sha256_repository(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAKELINE_CACHE", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main", "--object-format=sha256")
+    git(repo, "config", "user.name", "Dev")
+    git(repo, "config", "user.email", "dev@example.com")
+    assert _one_line_fixed(repo) == [("f.py", 1)]
+
+
 def test_file_names_that_git_quotes_are_traced(empty):
     repo = empty
     name = 'say "hi".py'
@@ -895,9 +998,26 @@ def test_lessons_path_is_relative_to_the_current_directory(story, monkeypatch, c
         assert "app/jobs.py has a history" in capsys.readouterr().out
 
 
-def test_learn_failures_are_messages_not_tracebacks(story, monkeypatch, tmp_path):
-    import shutil
+def test_cases_path_is_read_like_the_one_of_lessons(story, monkeypatch, capsys):
+    from wakeline import cli
+    repo, *_ = story
 
+    def found(arg: str) -> int:
+        cli.main(["cases", "--path", arg])
+        return int(capsys.readouterr().out.split()[0])
+
+    monkeypatch.chdir(repo)
+    here = found("app/jobs.py")
+    assert here > 0
+    for arg in ("./app/jobs.py", str(repo / "app" / "jobs.py"), "app", "app/", "./app", "app/jo", "."):
+        assert found(arg) >= here, arg
+    assert found("ap/") == found("./jobs.py") == 0
+    monkeypatch.chdir(repo / "app")
+    for arg in ("jobs.py", "../app/jobs.py", "app/jobs.py"):  # the last one exists only from the root
+        assert found(arg) == here, arg
+
+
+def test_learn_failures_are_messages_not_tracebacks(story, monkeypatch, tmp_path):
     from wakeline import cli
     repo, *_ = story
     tools = tmp_path / "bin"
